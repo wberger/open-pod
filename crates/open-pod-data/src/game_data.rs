@@ -787,10 +787,16 @@ mod tests {
         let data = GameData::new(DirSource::new(&data_dir));
         assert_eq!(data.music_path(), None);
 
+        // Windows gives the name as asked, other systems as stored: compare without case.
+        let found = || {
+            data.music_path()
+                .map(|path| path.to_string_lossy().to_lowercase())
+        };
+        let expected = |name: &str| Some(folder.join(name).to_string_lossy().to_lowercase());
         std::fs::write(folder.join("track02.MP3"), []).unwrap();
-        assert_eq!(data.music_path(), Some(folder.join("track02.MP3")));
+        assert_eq!(found(), expected("track02.MP3"));
         std::fs::write(folder.join("Track02.wav"), []).unwrap();
-        assert_eq!(data.music_path(), Some(folder.join("Track02.wav")));
+        assert_eq!(found(), expected("Track02.wav"));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
