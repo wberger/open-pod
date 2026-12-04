@@ -15,7 +15,8 @@ on:
 env:
   CARGO_TERM_COLOR: always
   RUST_VERSION: 1.99.1
-  FFMPEG_OUT: target/ci-ffmpeg
+  # Outside target/: rust-cache prunes target/ before actions/cache saves FFmpeg.
+  FFMPEG_OUT: ci-ffmpeg
 
 jobs:
   linux:
