@@ -12,7 +12,7 @@ Disclaimer: open-pod was built with AI assistance.
 
 ## Requirements
 
-* Rust ≥ 1.88 (edition 2024)
+* Rust ≥ 1.91 (edition 2024)
 * CMake, a C compiler, clang/libclang and the X11/Wayland development headers. `raylib-sys`
   builds raylib from source.
 * The FFmpeg 9 development libraries (`libavcodec`, `libavformat`, `libswscale`,
