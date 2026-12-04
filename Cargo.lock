@@ -287,7 +287,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "car-viewer"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2418,7 +2418,7 @@ checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
 name = "open-pod"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2446,7 +2446,7 @@ dependencies = [
 
 [[package]]
 name = "open-pod-audio"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "open-pod-formats",
  "open-pod-math",
@@ -2454,7 +2454,7 @@ dependencies = [
 
 [[package]]
 name = "open-pod-data"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "dirs",
  "log",
@@ -2466,7 +2466,7 @@ dependencies = [
 
 [[package]]
 name = "open-pod-formats"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "open-pod-math",
  "open-pod-pbdf",
@@ -2475,14 +2475,14 @@ dependencies = [
 
 [[package]]
 name = "open-pod-frame"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "open-pod-hud",
 ]
 
 [[package]]
 name = "open-pod-hud"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "open-pod-data",
  "open-pod-formats",
@@ -2491,7 +2491,7 @@ dependencies = [
 
 [[package]]
 name = "open-pod-input"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "open-pod-math",
  "open-pod-physics",
@@ -2502,7 +2502,7 @@ dependencies = [
 
 [[package]]
 name = "open-pod-iroh"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "iroh",
  "iroh-tickets",
@@ -2513,7 +2513,7 @@ dependencies = [
 
 [[package]]
 name = "open-pod-math"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "glam",
  "open-pod-data",
@@ -2521,7 +2521,7 @@ dependencies = [
 
 [[package]]
 name = "open-pod-menu"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "open-pod-data",
  "open-pod-formats",
@@ -2537,7 +2537,7 @@ dependencies = [
 
 [[package]]
 name = "open-pod-mesh"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "glam",
  "open-pod-data",
@@ -2547,7 +2547,7 @@ dependencies = [
 
 [[package]]
 name = "open-pod-net"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "log",
  "postcard",
@@ -2557,7 +2557,7 @@ dependencies = [
 
 [[package]]
 name = "open-pod-pbdf"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "open-pod-math",
  "thiserror 2.0.21",
@@ -2565,7 +2565,7 @@ dependencies = [
 
 [[package]]
 name = "open-pod-physics"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "open-pod-data",
  "open-pod-formats",
@@ -2574,7 +2574,7 @@ dependencies = [
 
 [[package]]
 name = "open-pod-render"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "glam",
  "log",
@@ -2589,7 +2589,7 @@ dependencies = [
 
 [[package]]
 name = "open-pod-video"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "ffmpeg-next",
  "open-pod-data",
@@ -3823,7 +3823,7 @@ dependencies = [
 
 [[package]]
 name = "track-viewer"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
