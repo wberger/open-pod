@@ -1,26 +1,293 @@
 # open-pod
 
-A re-implementation of *POD* (Planet of Death, 1997) in Rust: the original menus, races against
-the computer drivers with the original physics and AI, split screen and network races.
+A re-implementation of [*POD*](https://en.wikipedia.org/wiki/POD_(video_game)) (Planet of
+Death, 1997) in Rust: the original menus, races against the computer drivers with the original
+physics and AI, split screen and network races.
 
 open-pod is not affiliated with or endorsed by the rights holder of POD. It contains none of the
 original game's code or data: it needs a copy of the game to play.
+[GOG](https://www.gog.com/game/pod_gold) and the
+[Ubisoft Store](https://www.ubisoft.com/games/pod-gold-edition) sell it.
 
 Disclaimer: open-pod was built with AI assistance.
 
 `car-viewer` and `track-viewer` are interactive 3-D viewers for the car models and the tracks.
 
-## Requirements
+<p align="center">
+  <img src="screenshots/race.jpg" alt="A race on POMPEII"><br>
+  <em>POMPEII: the sky reaches the horizon, without the 3dfx version's hard edges</em>
+</p>
+
+<table>
+  <tr>
+    <td width="33%"><img src="screenshots/flare.jpg" alt="The lens flare on VEITLAND"></td>
+    <td width="33%"><img src="screenshots/graphics.jpg" alt="The graphics options"></td>
+    <td width="33%"><img src="screenshots/split.jpg" alt="Split screen, side by side"></td>
+  </tr>
+  <tr>
+    <td align="center"><em>The lens flare on VEITLAND</em></td>
+    <td align="center"><em>The graphics options</em></td>
+    <td align="center"><em>Split screen, side by side</em></td>
+  </tr>
+</table>
+
+## Improvements over the original
+
+- **Platforms:** a native 64-bit program for Linux and Windows, written in Rust on raylib.
+- **Frame-rate-independent physics:** the original runs one physics step per frame, so the
+  game runs too fast at high frame rates. The port steps the physics at a fixed 59.5 ticks per
+  second, the original's pace, whatever the frame rate. The same inputs give the same race at
+  60 or 240 Hz.
+- **Display:** windowed, borderless or fullscreen at any resolution, with V-Sync and an
+  optional frame limit. Frames between physics ticks are interpolated.
+- **Graphics styles:** Software (the MMX version's files), 3dfx, or Optimized (the richer
+  file of each). The 3dfx sky's hard edges are faded out, and faulty car shadows in the data
+  are corrected.
+- **Network:** a new rollback implementation for LAN and peer-to-peer internet play. The
+  original's IPX, modem, serial and game service connections are not supported.
+- **Split screen:** side by side in addition to top / bottom, for better use of widescreen
+  monitors.
+- **Sound:** no skipped, cut-off or crackling sounds, and lower latency.
+- **Controls:** two players can share one keyboard; analogue gamepad support.
+
+## Installation
+
+### 1. Get the binaries
+
+Download them from the [releases](https://github.com/wberger/open-pod/releases):
+
+| System | Package | Contents |
+|---|---|---|
+| Linux | `open-pod-x86_64.AppImage` | one file; needs glibc 2.35+ (Ubuntu 22.04 or newer) |
+| Windows | `open-pod-windows-x86_64.zip` | `open-pod.exe`, FFmpeg's DLLs, licences |
+
+To build them yourself, see [Building](#building).
+
+### 2. Put them in the game's folder
+
+Copy the AppImage, or the zip's contents, into the original game's folder, beside `DATA`:
+
+```text
+POD GOLD/
+├── DATA/                     the original data (needs BINARY/ inside)
+├── Track02.mp3               race music (GOG, Ubisoft); Track02.wav works too
+├── PODX3Dfx.exe              the original, not used
+└── open-pod-x86_64.AppImage  or open-pod.exe + *.dll
+```
+
+On Linux, make the file executable: `chmod +x open-pod-x86_64.AppImage`.
+
+If `DATA` is somewhere else, pass `--data /path/to/DATA` or set `OPEN_POD_DATA_DIR`.
+
+### 3. Start
+
+Run the AppImage or `open-pod.exe`. The first start is fullscreen at the monitor's
+resolution with V-Sync on. The logo and intro play first; Escape skips them.
+
+## Controls
+
+| Key | Player 1 | Player 2 |
+|---|---|---|
+| Accelerate, brake | Up, Down | I, K |
+| Steer | Left, Right | J, L |
+| Gear up, down | A, Z (the key left of X) | U, O |
+| Next camera | F2 | Insert |
+
+| Key | Action |
+|---|---|
+| Esc / pad Start | pause |
+| Backspace | put player 1's car back on the track |
+| F3 to F9 | HUD: rev counter, dial, radar, damage, ranking, time panel, track map |
+| Ctrl+F / V, Ctrl+G / B | move the camera forward / back, up / down (one view only) |
+| Ctrl+E, Ctrl+R | watch the next racer, in view 1 or view 2 (not online) |
+| Ctrl+Y | restart the race (not online) |
+| F1 (menus) | key chart |
+
+The gearbox is automatic unless the car menu sets it to manual. To reverse, stop and then
+change down. Gamepads with an SDL mapping (Xbox, PlayStation and the like) work in the menus
+right away. To drive with one, bind it under Options → Controls.
+
+## Configuration
+
+### In the game
+
+- **Options:** difficulty, damage, number of opponents, player names, music and effects
+  volume, stereo, Dolby surround, and the intro.
+- **Options → Controls:** six actions for each of two players. Choose an action, then press
+  a key, a gamepad button or trigger, or push a stick. Escape cancels.
+- **Options → Graphics:** BACK discards changes, OK applies them.
+
+  | Row | Values |
+  |---|---|
+  | Mode | windowed, borderless, exclusive fullscreen |
+  | Resolution | common sizes up to the monitor's |
+  | V-Sync | on, off |
+  | FPS limit | none, 60, 120, 240 |
+  | Style | Software (the MMX version's files), 3dfx (the Voodoo version's), Optimized (the better part of each) |
+  | Split | horizontal (top / bottom), vertical (side by side) |
+  | Car choice | portrait or turning 3-D model |
+
+  A style is offered only if its files are present for every track and car.
+
+### Save folder
+
+Settings, controls, records, ghosts, setups and championship saves are kept outside the
+game's folder:
+
+| System | Folder |
+|---|---|
+| Linux | `~/.local/share/open-pod/` |
+| Windows | `%APPDATA%\open-pod\` |
+
+You can change it with `--save-dir DIR` or `OPEN_POD_SAVE_DIR`.
+
+| File | Contents |
+|---|---|
+| `settings.toml` | options, graphics, last track, car, cameras, unlocked mirrored tracks |
+| `controls.toml` | key and gamepad bindings |
+| `RECORDS/`, `Params/`, `ChShip/` | best times and ghosts, car setups, championship saves |
+
+The menus write both files. You can edit them by hand while the game is closed. A broken
+`settings.toml` falls back to the defaults.
+
+## Game modes
+
+### One player
+
+**Main menu → One Player**, then one of these:
+
+- **Single Race:** choose a track (or its mirror, once unlocked) and a car, then race against
+  up to seven computer drivers. **Settings** on the car menu opens the car's setup: five
+  values within a budget, saved per car. **Test** drives the setup alone on the test track.
+- **Time Attack:** alone on the track.
+  - **Three laps:** the best total.
+  - **Free practice:** laps without an end.
+  - **Ghost:** race a recorded best lap.
+
+  The records and ghosts are saved per track and difficulty. Ghosts can be exported and
+  imported.
+- **Championships:**
+  - **Simple:** the first 16 tracks.
+  - **Custom:** up to 16 tracks of your choice.
+  - **Random:** random tracks, random cars, or both.
+
+  Points or times add up over the races, and damage carries from race to race. Save after
+  races 4, 8 and 12. Winning a simple championship unlocks that difficulty's mirrored tracks.
+
+Between cars, **car swap** exchanges a slot for a bonus car.
+
+**Records** on the main menu shows each track's best times.
+
+### Multi player
+
+**Main menu → Multi Player** offers three switches; SPLIT combines with either of the others.
+
+- **SPLIT:** two players on one screen, top / bottom or side by side (Options → Graphics).
+- **NETWORK:** a LAN game. The port box beside it must be the same on every machine.
+- **INTERNET:** a game across the internet, joined with a ticket passed by the clipboard.
+
+OK opens the **lobby**, where the host sets up the game:
+
+| Choice | Meaning |
+|---|---|
+| SINGLE | one race; pick a track, ADD it, REVERSE to mirror it |
+| CHPSHIP | a championship: NORMAL, RANDOM (TRACKS, CARS, BOTH) or CUSTOM; POINTS ranks by points or time |
+| DUEL | the humans alone, no computer drivers |
+| levels | difficulty and damage |
+
+Then **CONTINUE**, and each player chooses a car.
+
+**Split screen:** player 1 chooses a car, then player 2. Each player has their own camera,
+HUD and controls. Championship saves are not available.
+
+**Network (LAN):**
+
+1. Every machine needs the same build of the game, and the 3dfx data (`.BL4`, `.BV4`) must
+   be identical on all of them.
+2. Host: NETWORK → OK → type a session name → **CREATE**.
+3. The others: NETWORK → OK. The session appears in the list; click it to join.
+4. In the lobby, players tick ready, chat by typing a message (click names to pick the
+   recipients), and form teams by typing the same word. The host can kick a machine and set
+   the car menu's countdown.
+5. When the countdown reaches 0, the car shown races.
+
+**Internet:**
+
+1. Host: INTERNET → OK → **CREATE**. Within ten seconds the session's ticket is copied to the
+   clipboard. Send it to the others, e.g. by chat.
+2. The others copy the ticket and open INTERNET → OK. The game reads the clipboard, and the
+   session appears; click it.
+
+Connections go peer to peer through NATs where possible, and through relays otherwise.
+
+**Teams** (network, by typed words): 2+2, 3+3, 2+2+2, 4+4 or 2+2+2+2. With teams, no computer
+drivers race, and championships rank the teams too.
+
+Up to eight humans in all, two per machine with SPLIT. A machine that leaves, or is silent
+for 5 s, has its players retired. Escape leaves the race and the session.
+
+## Cheats
+
+Type them during a race:
+
+| Code | Effect |
+|---|---|
+| `RACE`*n* | end the race, with racer *n* first |
+| `CHAMP`*n* | as `RACE`*n*, and the championship ends |
+| `HOLIGAN` / `GARAG` | wreck / repair every car |
+| `CRASH` | no damage, no collisions |
+| `RETRO` | rear-view mirror |
+| `MAP`, `LABEL` | F9 steps the map; names over the cars |
+| `SCRSHOTS` | F12 saves a screenshot to the save folder |
+| `BONZAI` | the HUD's debug keys |
+
+or in the menus:
+
+| Code | Effect |
+|---|---|
+| `MIROR` | the mirrored tracks, for this session |
+| `ROCKET` | setup budget 400 (on the setup screen) |
+| `DURAL` | chromed car and a strong setup (on the setup screen) |
+| `VALAY` | damage can be turned off at every difficulty (on the options) |
+| `DFMSAVE` | a championship can be saved after any race (on the standings) |
+
+## Troubleshooting
+
+| Problem | Remedy |
+|---|---|
+| "POD data directory not found" | Put the program beside `DATA`, or use `--data` / `OPEN_POD_DATA_DIR`. `DATA` must contain `BINARY/`. |
+| Linux: the AppImage does not start | Install FUSE 2 (`libfuse2`), or run `./open-pod-x86_64.AppImage --appimage-extract-and-run`. Older than glibc 2.35: not supported. |
+| No race music | `Track02.mp3` or `Track02.wav` must be in the folder holding `DATA`. Without it, the music volume is hidden in the options. |
+| Texts in English though another language is wanted | A GOG copy has only its own language's texts. Others fall back to English. |
+| A style missing in Graphics | Its files (`.BL3`/`.BV3` or `.BL4`/`.BV4`) are incomplete. |
+| Windows laptop uses the integrated GPU | The game asks for the dedicated one. Windows' per-app graphics setting overrides that: set `open-pod.exe` to "High performance". |
+| Stutter, or frames shown unevenly | Keep V-Sync on with the FPS limit at none, or at a divisor of the monitor's rate (60 at 120 Hz). |
+| LAN: sessions do not show | Open UDP ports 1616 and 1617 (or your port and the next) in each machine's firewall, e.g. `sudo ufw allow 1616:1617/udp`. All machines need the same port. |
+| LAN: "The host's game data differs from yours" | The `.BL4` / `.BV4` files differ. Copy the host's `DATA`. |
+| "Network play needs the 3dfx data" | Only the Software files are present; network races run on the 3dfx files. |
+| Internet: no session appears | Copy the whole ticket. Bring the game window into focus, since the clipboard is read only then. |
+| Network: cars jump or the race pauses | WiFi power saving delays packets. Prefer a cable or turn power saving off. Short corrections are normal; waits are logged. |
+| A gamepad does nothing in the race | Bind it under Options → Controls. No pad is bound by default. |
+| Controls reset to defaults | `controls.toml` was unreadable (unknown key or action, or a race key like F2 bound). The log says why. |
+| Settings look wrong | Delete `settings.toml` in the save folder; the defaults return. |
+
+**Logs** go to the terminal (Linux) or the console window (Windows). For more detail, set
+`RUST_LOG=debug`.
+
+## Building
+
+### Requirements
 
 * Rust ≥ 1.91 (edition 2024)
 * CMake, a C compiler, clang/libclang and the X11/Wayland development headers. `raylib-sys`
   builds raylib from source.
 * The FFmpeg 9 development libraries (`libavcodec`, `libavformat`, `libswscale`,
   `libswresample`, `pkg-config`) for the game's films.
-* The original game's `DATA` folder, which is **not** part of the repository (the GOG release
-  has it). Put `open-pod` beside it, or point `OPEN_POD_DATA_DIR` or `--data` at it.
+* The original game's `DATA` folder, which is **not** part of the repository (the GOG and
+  Ubisoft releases have it). Put `open-pod` beside it, or point `OPEN_POD_DATA_DIR` or `--data`
+  at it.
 
-## Commands
+### Commands
 
 ```sh
 cargo build --workspace
@@ -29,50 +296,16 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 
 cargo run --release -p open-pod              # the logo, the intro, the menus
-cargo run --release -p open-pod -- --race    # AV1 on BELTANE at once, normal, 7 opponents, 3 laps
-cargo run --release -p open-pod -- --race --track SKYRACE
 cargo run --release -p open-pod -- --help    # all options
 
 cargo run -p car-viewer                      # first car, BV3 (software renderer assets)
-cargo run -p car-viewer -- --car ALIEN --variant bv4
-cargo run -p car-viewer -- --data /path/to/DATA --car TRUCK --screenshot truck.png
+cargo run -p car-viewer -- --help            # all options
 
 cargo run -p track-viewer                    # first track, BL3, view behind the grid
-cargo run -p track-viewer -- --track CANYON --variant bl4 --reverse
-cargo run -p track-viewer -- --track ALDERON --overview --screenshot alderon.png
+cargo run -p track-viewer -- --help          # all options
 ```
 
-## Game options
-
-| Option | Default | |
-|---|---|---|
-| `--race` | | skip the menus and race with the options below |
-| `--track NAME` | `BELTANE` | track file name; with the menus, the first one chosen |
-| `--car NAME` | `AV1` | car file name; with the menus, the first one chosen |
-| `--difficulty easy\|normal\|hard` | `normal` | |
-| `--damage off\|global\|local` | `local` | |
-| `--opponents N` | `7` | 0–7 |
-| `--laps N` | `3` | 1–9; with the menus, the track's |
-| `--language en\|fr\|de\|es\|it` | `en` | menu pictures and HUD texts; mph in English, km/h otherwise |
-| `--data DIR` | | the game's `DATA` directory |
-| `--fps HZ`, `--no-vsync` | none, vsync | frame limit; the physics does not depend on it |
-
-## Game controls
-
-| Key | Action |
-|---|---|
-| Up, Down | accelerate, brake |
-| Left, Right | steer |
-| A, Z | gear up, gear down |
-| F2 | next camera |
-| Insert | split screen: player 2's next camera |
-| F3 … F9 | HUD: rev counter, dial, radar, damage, ranking, time panel, track map |
-| Backspace | back on the track |
-| Esc | pause |
-
-The controls screen (Options → Controls) rebinds the keys and pads.
-
-## Car viewer controls
+### Car viewer controls
 
 | Input | Action |
 |---|---|
@@ -86,7 +319,7 @@ The controls screen (Options → Controls) rebinds the keys and pads.
 | R | reset camera |
 | left drag / right drag / wheel | orbit / pan / zoom |
 
-## Track viewer controls
+### Track viewer controls
 
 | Input | Action |
 |---|---|
@@ -100,7 +333,7 @@ The controls screen (Options → Controls) rebinds the keys and pads.
 | W A S D, Q / E | fly; down / up (Shift faster, Ctrl slower) |
 | drag / wheel | look around / jump forward |
 
-## Layout
+### Layout
 
 ```
 crates/open-pod-math     16.16 fixed-point types
@@ -122,6 +355,17 @@ apps/game                the game (open-pod)
 apps/car-viewer          the car viewer
 apps/track-viewer        the track viewer
 ```
+
+## Acknowledgements
+
+Thanks to [Nico Bendlin](https://nicode.net/) for his early documentation of the POD data formats.
+Decades ago, it gave me the idea of re-implementing POD.
+
+Huge thanks also to [Syroot](https://gitlab.com/Syroot). After I had given up my first prototype,
+his repositories, documenting the data formats in even more detail, revived my interest and
+helped this project greatly.
+
+Their work for the POD community is awesome.
 
 ## Contributing
 
