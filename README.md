@@ -6,6 +6,8 @@ the computer drivers with the original physics and AI, split screen and network 
 open-pod is not affiliated with or endorsed by the rights holder of POD. It contains none of the
 original game's code or data: it needs a copy of the game to play.
 
+Disclaimer: open-pod was built with AI assistance.
+
 `car-viewer` and `track-viewer` are interactive 3-D viewers for the car models and the tracks.
 
 ## Requirements
