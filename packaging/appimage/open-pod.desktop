@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=open-pod
+Comment=POD Planet of Death, rebuilt
+Exec=open-pod
+Icon=open-pod
+Categories=Game;
+Terminal=false

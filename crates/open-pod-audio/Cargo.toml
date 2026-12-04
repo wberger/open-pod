@@ -1,0 +1,17 @@
+[package]
+name = "open-pod-audio"
+description = "The game's sound events and a mixer without the original's clicks and dropouts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+open-pod-formats.workspace = true
+open-pod-math.workspace = true
+
+[dev-dependencies]
+
+[lints]
+workspace = true

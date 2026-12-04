@@ -1,0 +1,22 @@
+[package]
+name = "open-pod-math"
+description = "Fixed-point (16.16) arithmetic and vector types matching the POD game engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Conversions to `glam` types for rendering code.
+glam = ["dep:glam"]
+
+[dependencies]
+glam = { workspace = true, optional = true }
+
+[dev-dependencies]
+open-pod-data.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,16 @@
+[package]
+name = "open-pod-formats"
+description = "Parsers for the POD game data formats (pure, no I/O)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+open-pod-math.workspace = true
+open-pod-pbdf.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,75 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+authors = ["Wolfgang Berger"]
+repository = "https://github.com/wberger/open-pod"
+publish = false
+
+[workspace.dependencies]
+# Internal crates
+open-pod-math = { path = "crates/open-pod-math" }
+open-pod-pbdf = { path = "crates/open-pod-pbdf" }
+open-pod-formats = { path = "crates/open-pod-formats" }
+open-pod-data = { path = "crates/open-pod-data" }
+open-pod-mesh = { path = "crates/open-pod-mesh" }
+open-pod-render = { path = "crates/open-pod-render" }
+open-pod-physics = { path = "crates/open-pod-physics" }
+open-pod-audio = { path = "crates/open-pod-audio" }
+open-pod-hud = { path = "crates/open-pod-hud" }
+open-pod-input = { path = "crates/open-pod-input" }
+open-pod-menu = { path = "crates/open-pod-menu" }
+open-pod-frame = { path = "crates/open-pod-frame" }
+open-pod-video = { path = "crates/open-pod-video" }
+open-pod-net = { path = "crates/open-pod-net" }
+open-pod-iroh = { path = "crates/open-pod-iroh" }
+
+# External crates
+anyhow = "1.0.104"
+clap = { version = "4.6.7", features = ["derive"] }
+dirs = "6.0.0"
+env_logger = "0.11.11"
+ffmpeg-next = { version = "9.1.0", default-features = false, features = ["codec", "format", "software-resampling", "software-scaling"] }
+gilrs = "0.11.2"
+glam = "0.34.1"
+iroh = "1.5.0"
+iroh-tickets = "1.0.0"
+log = "0.4.35"
+postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
+raylib = "6.0.0"
+serde = { version = "1.0.229", features = ["derive"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "time"] }
+toml = "1.2.1"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# Binary-format and graphics code converts between integer widths and floats all the time;
+# the conversions are deliberate and checked where it matters.
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+
+[profile.dev]
+# The data parsers and mesh builders are noticeably faster with light optimisation.
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

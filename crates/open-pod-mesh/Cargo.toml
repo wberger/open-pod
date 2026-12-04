@@ -1,0 +1,19 @@
+[package]
+name = "open-pod-mesh"
+description = "Render-agnostic conversion of POD models and textures into triangle meshes and RGBA images"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true
+open-pod-formats.workspace = true
+open-pod-math = { workspace = true, features = ["glam"] }
+
+[dev-dependencies]
+open-pod-data.workspace = true
+
+[lints]
+workspace = true

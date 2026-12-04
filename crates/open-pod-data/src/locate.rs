@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use std::env;
+use std::path::{Path, PathBuf};
+
+/// Environment variable that points at the game's `DATA` directory.
+pub const DATA_DIR_ENV: &str = "OPEN_POD_DATA_DIR";
+
+/// The data folder's name in a game folder, in any case.
+const DATA_DIR_NAME: &str = "DATA";
+/// The folder a data directory holds the game's files in.
+const BINARY_DIR: &str = "BINARY";
+
+/// Set by an `AppImage`'s runtime: the `AppImage` file's path, its program running from a mount.
+const APPIMAGE_ENV: &str = "APPIMAGE";
+
+/// Finds the game's `DATA` directory.
+///
+/// The order is:
+/// 1. the explicit path;
+/// 2. `$OPEN_POD_DATA_DIR`;
+/// 3. `DATA` beside the program: the port dropped into the game's folder, as GOG's
+///    (`PODX3Dfx.exe`, `DATA`, `Track02.mp3`);
+/// 4. `DATA` in the current directory.
+///
+/// A candidate is accepted if it contains a `BINARY` directory (any case).
+pub fn locate_data_dir(explicit: Option<&Path>) -> Option<PathBuf> {
+    if let Some(path) = explicit {
+        return looks_like_data_dir(path).then(|| path.to_path_buf());
+    }
+    if let Some(path) = env::var_os(DATA_DIR_ENV).map(PathBuf::from) {
+        if looks_like_data_dir(&path) {
+            return Some(path);
+        }
+        log::warn!(
+            "${DATA_DIR_ENV} = {} is not a POD DATA directory",
+            path.display()
+        );
+    }
+    let program = program_dir_of(
+        env::var_os(APPIMAGE_ENV).map(PathBuf::from),
+        env::current_exe().ok(),
+    );
+    if let Some(data) = program.as_deref().and_then(data_dir_in) {
+        return Some(data);
+    }
+    data_dir_in(&env::current_dir().ok()?)
+}
+
+/// The program's folder: an `AppImage`'s file's, else the program file's.
+fn program_dir_of(appimage: Option<PathBuf>, program: Option<PathBuf>) -> Option<PathBuf> {
+    appimage.or(program)?.parent().map(Path::to_path_buf)
+}
+
+/// The game's `DATA` in `folder`, in any case.
+fn data_dir_in(folder: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(folder)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case(DATA_DIR_NAME))
+                && looks_like_data_dir(path)
+        })
+}
+
+/// Environment variable that points at the folder the game saves to.
+pub const SAVE_DIR_ENV: &str = "OPEN_POD_SAVE_DIR";
+
+/// The save folder's name in the system's data folder.
+const SAVE_DIR_NAME: &str = "open-pod";
+
+/// Finds the folder the game saves to (settings, controls, ghosts, records, setups) and
+/// creates it: the explicit path, then `$OPEN_POD_SAVE_DIR`, then `open-pod` in the system's data
+/// folder (`~/.local/share`, `%APPDATA%`, `~/Library/Application Support`), never the
+/// program's, which may not be writable.
+pub fn locate_save_dir(explicit: Option<&Path>) -> Option<PathBuf> {
+    let path = choose_save_dir(
+        explicit,
+        env::var_os(SAVE_DIR_ENV).map(PathBuf::from),
+        dirs::data_dir(),
+    )?;
+    match std::fs::create_dir_all(&path) {
+        Ok(()) => Some(path),
+        Err(error) => {
+            log::warn!("save folder {}: {error}", path.display());
+            None
+        }
+    }
+}
+
+/// The save folder by precedence: explicit, the variable, the system's data folder.
+fn choose_save_dir(
+    explicit: Option<&Path>,
+    variable: Option<PathBuf>,
+    system: Option<PathBuf>,
+) -> Option<PathBuf> {
+    explicit
+        .map(Path::to_path_buf)
+        .or(variable)
+        .or_else(|| system.map(|dir| dir.join(SAVE_DIR_NAME)))
+}
+
+fn looks_like_data_dir(path: &Path) -> bool {
+    std::fs::read_dir(path).is_ok_and(|entries| {
+        entries.flatten().any(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(BINARY_DIR)
+                && e.file_type().is_ok_and(|t| t.is_dir())
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explicit_path_must_contain_binary() {
+        let root = env::temp_dir().join(format!("pod-locate-test-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("binary")).unwrap();
+        assert_eq!(locate_data_dir(Some(&root)), Some(root.clone()));
+        assert_eq!(locate_data_dir(Some(&root.join("binary"))), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A game folder, the GOG one's layout: `DATA` in any case beside the program.
+    #[test]
+    fn the_data_beside_the_program_is_found() {
+        let root = env::temp_dir().join(format!("pod-beside-test-{}", std::process::id()));
+        let data = root.join("Data");
+        std::fs::create_dir_all(data.join(BINARY_DIR)).unwrap();
+        assert_eq!(data_dir_in(&root), Some(data));
+        assert_eq!(data_dir_in(&root.join("Data")), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// An `AppImage`'s folder is its file's, not its mount's.
+    #[test]
+    fn an_appimage_sits_where_its_file_is() {
+        let file = PathBuf::from("/games/POD/open-pod.AppImage");
+        let mount = PathBuf::from("/tmp/.mount_pod/usr/bin/open-pod");
+        assert_eq!(
+            program_dir_of(Some(file), Some(mount.clone())),
+            Some(PathBuf::from("/games/POD"))
+        );
+        assert_eq!(
+            program_dir_of(None, Some(mount)),
+            Some(PathBuf::from("/tmp/.mount_pod/usr/bin"))
+        );
+        assert_eq!(program_dir_of(None, None), None);
+    }
+
+    #[test]
+    fn save_dir_precedence() {
+        let [explicit, variable, system] = ["a", "b", "c"].map(PathBuf::from);
+        let choose = |e: Option<&PathBuf>, v: Option<&PathBuf>, s: Option<&PathBuf>| {
+            choose_save_dir(e.map(PathBuf::as_path), v.cloned(), s.cloned())
+        };
+
+        assert_eq!(
+            choose(Some(&explicit), Some(&variable), Some(&system)),
+            Some(explicit)
+        );
+        assert_eq!(choose(None, Some(&variable), Some(&system)), Some(variable));
+        assert_eq!(
+            choose(None, None, Some(&system)),
+            Some(system.join(SAVE_DIR_NAME))
+        );
+        assert_eq!(choose(None, None, None), None);
+    }
+}

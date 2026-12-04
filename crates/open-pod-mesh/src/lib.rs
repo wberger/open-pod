@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Turns parsed POD assets into renderer-independent geometry.
+//!
+//! The output types ([`TriMesh`], [`RgbaImage`], [`VehicleScene`], [`TrackScene`],
+//! [`TrackMarkers`]) are plain data in the
+//! renderer's coordinate system (Y up, see [`coords`]). A graphics backend only has to upload
+//! them. All conversion rules (colour decoding, texture atlas layout, triangulation and
+//! winding, part placement) live here, so they can be tested without a window.
+
+mod animation;
+mod atlas;
+mod car_light;
+pub mod chrome;
+pub mod color;
+pub mod coords;
+pub mod glide_flare;
+mod image;
+pub mod light;
+pub mod light_source;
+mod markers;
+pub mod sky;
+mod track;
+mod trails;
+mod trimesh;
+mod vehicle;
+mod vehicle_pose;
+mod wrong_way;
+
+pub use animation::{AnimatedFaces, AnimatedObject, AnimationClock, Playback};
+pub use atlas::TextureAtlas;
+pub use car_light::{CarLighting, LightMode, LitPoint};
+pub use image::{Rgba, RgbaImage};
+pub use markers::{MarkerKind, MarkerSet, StartPose, TrackMarkers};
+pub use track::{LayerKind, MovableObject, TrackLayer, TrackScene};
+pub use trails::{trail_mesh, trail_positions, trail_white};
+pub use trimesh::{
+    Corner, KEYED_UNLIT_ALPHA, STIPPLE_ALPHA, TriMesh, UNLIT_ALPHA, build_lit_mesh, build_mesh,
+    build_mirror_mesh, build_shadow_mesh, build_tinted_mesh,
+};
+pub use vehicle::{BodyDamage, Chrome, Detail, PartKind, SceneOptions, ScenePart, VehicleScene};
+pub use vehicle_pose::{CarPose, CarRig, ShadowPose, WheelPose};
+pub use wrong_way::{
+    Heading, SignLight, SignPart, SignPlace, SignPlayer, SignTiming, WrongWaySign, sign_frame,
+};

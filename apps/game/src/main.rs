@@ -1,0 +1,412 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! POD, rebuilt. First step: drive a car around a track with the original physics.
+
+mod audio;
+mod carry;
+mod championship_files;
+mod cheats;
+mod cinema;
+mod cli;
+mod clipboard;
+mod correction;
+mod countdown;
+mod cross_fade;
+mod display;
+#[cfg(test)]
+mod fixtures;
+mod frame_stats;
+mod ghosts;
+#[cfg(windows)]
+mod gpu;
+mod grid;
+mod hud;
+mod human;
+mod input;
+mod look;
+mod menu_views;
+mod menus;
+mod music;
+mod net;
+mod net_entrants;
+mod net_meet;
+mod net_race;
+mod net_start;
+mod net_watch;
+mod pads;
+mod race_loop;
+mod race_render;
+mod race_start;
+mod rear_view;
+mod rivals;
+mod session;
+mod speakers;
+mod track_audio;
+
+use anyhow::{Context, Result};
+use clap::Parser;
+use open_pod_data::{
+    DirSource, GameData, Language, SAVE_DIR_ENV, TrackDirection, locate_data_dir, locate_save_dir,
+};
+use open_pod_formats::car::CarSettings;
+use open_pod_menu::CarFinish;
+use open_pod_menu::{GhostChoice, Outcome, RaceResults, Split};
+use open_pod_physics::{DamageMode, Difficulty, Gearbox, RunKind};
+use raylib::prelude::*;
+
+use crate::cheats::RaceCheats;
+use crate::cinema::{Cinema, Ending};
+use crate::cli::Cli;
+use crate::menus::Menus;
+use crate::music::Playback;
+use crate::pads::Pads;
+use crate::race_loop::{Peripherals, run_race};
+use crate::race_render::chrome_variant;
+use crate::speakers::Speakers;
+
+const MICROS_PER_SECOND: f32 = 1e6;
+
+/// A race, or the setup screen's test drive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RaceMode {
+    Race,
+    /// No countdown; Escape ends it.
+    TestDrive,
+}
+
+/// What Escape does in a race.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Escape {
+    /// The pause menu.
+    Pause,
+    /// Back to the menus at once.
+    Leave,
+    /// The race is over: its results.
+    Finish,
+}
+
+/// Players on a split screen.
+const SPLIT_PLAYERS: u8 = 2;
+
+/// The track without `--track` or a last one taken.
+pub(crate) const DEFAULT_TRACK: &str = "BELTANE";
+/// `--race`'s car unless one is kept: the race list's first as shipped (`VOITURES.BIN`).
+const DEFAULT_CAR: &str = "GAMMA";
+
+/// A race to run: what the menus or the command line chose.
+pub(crate) struct RaceSetup {
+    pub(crate) mode: RaceMode,
+    pub(crate) kind: RunKind,
+    /// The ghosts a Time Attack run races.
+    pub(crate) ghosts: GhostChoice,
+    /// The track's file stem.
+    pub(crate) track: String,
+    /// Its direction: as built, or mirrored.
+    pub(crate) direction: TrackDirection,
+    /// The car's file stem.
+    pub(crate) car: String,
+    /// The car's settings; `None` for its file's.
+    pub(crate) settings: Option<CarSettings>,
+    pub(crate) gearbox: Gearbox,
+    pub(crate) difficulty: Difficulty,
+    /// As set: the difficulty may override it.
+    pub(crate) damage: DamageMode,
+    /// Computer drivers wanted.
+    pub(crate) opponents: u8,
+    pub(crate) laps: u8,
+    /// The player's name: with two players taking turns, the driver's.
+    pub(crate) player: String,
+    /// The HUD's language.
+    pub(crate) language: Language,
+    /// The camera the race starts with.
+    pub(crate) camera: open_pod_physics::CameraMode,
+    /// One player, or two taking turns.
+    pub(crate) players: open_pod_hud::Players,
+    /// Player 2 in split screen.
+    pub(crate) second: Option<SecondPlayer>,
+    /// How two players' views share the screen.
+    pub(crate) split: Split,
+    /// The split screen's cameras to start with, by view.
+    pub(crate) split_cameras: [open_pod_physics::CameraMode; 2],
+    /// A championship race, which carries the cars' damage.
+    pub(crate) championship: Option<open_pod_menu::ChampionshipRace>,
+    /// The race's assets and look.
+    pub(crate) style: open_pod_menu::Style,
+    /// Player 1's car's look: chromed by `DURAL`.
+    pub(crate) finish: CarFinish,
+    /// A network race's humans, every machine's.
+    pub(crate) network: Option<net_start::NetSeats>,
+}
+
+/// A human's part of a race: name, car and how it is set up.
+pub(crate) struct Racer<'s> {
+    pub(crate) name: &'s str,
+    /// The car's file stem.
+    pub(crate) car: &'s str,
+    /// The car's settings; `None` for its file's.
+    pub(crate) settings: Option<CarSettings>,
+    pub(crate) gearbox: Gearbox,
+}
+
+/// Player 2's choice in split screen.
+pub(crate) struct SecondPlayer {
+    pub(crate) name: String,
+    /// The car's file stem.
+    pub(crate) car: String,
+    /// The car's settings; `None` for its file's.
+    pub(crate) settings: Option<CarSettings>,
+    pub(crate) gearbox: Gearbox,
+}
+
+impl RaceSetup {
+    /// The race the command line describes.
+    fn from_cli(cli: &Cli, settings: &open_pod_menu::Settings) -> Self {
+        Self {
+            mode: RaceMode::Race,
+            kind: RunKind::Race,
+            ghosts: GhostChoice::None,
+            player: settings.players[0].clone(),
+            language: settings.language,
+            camera: settings.camera,
+            players: open_pod_hud::Players::One,
+            second: (cli.players == SPLIT_PLAYERS).then(|| SecondPlayer {
+                name: settings.players[1].clone(),
+                car: settings
+                    .car
+                    .clone()
+                    .unwrap_or_else(|| DEFAULT_CAR.to_owned()),
+                settings: None,
+                gearbox: Gearbox::Automatic,
+            }),
+            split: settings.split,
+            split_cameras: settings.split_cameras,
+            championship: None,
+            finish: CarFinish::Plain,
+            network: None,
+            style: settings.graphics.style,
+            track: settings
+                .track
+                .clone()
+                .unwrap_or_else(|| DEFAULT_TRACK.to_owned()),
+            direction: TrackDirection::from(cli.direction),
+            car: settings
+                .car
+                .clone()
+                .unwrap_or_else(|| DEFAULT_CAR.to_owned()),
+            settings: None,
+            gearbox: Gearbox::Automatic,
+            difficulty: settings.difficulty,
+            damage: settings.damage,
+            opponents: settings.opponents,
+            laps: cli.laps,
+        }
+    }
+
+    /// The humans, by racer: a network race's every machine's, else player 1 and 2.
+    /// A session's humans' roster slots; none alone.
+    fn slots(&self) -> &[u8] {
+        self.network
+            .as_ref()
+            .map_or(&[][..], |network| &network.slots)
+    }
+
+    pub(crate) fn racers(&self) -> Vec<Racer<'_>> {
+        if let Some(network) = &self.network {
+            let racers = network.racers.iter().map(|racer| Racer {
+                name: &racer.name,
+                car: &racer.car,
+                settings: Some(racer.settings),
+                gearbox: racer.gearbox,
+            });
+            return racers.collect();
+        }
+        let first = Racer {
+            name: &self.player,
+            car: &self.car,
+            settings: self.settings,
+            gearbox: self.gearbox,
+        };
+        let second = self.second.as_ref().map(|second| Racer {
+            name: &second.name,
+            car: &second.car,
+            settings: second.settings,
+            gearbox: second.gearbox,
+        });
+        std::iter::once(first).chain(second).collect()
+    }
+
+    /// The race loop sets "over" instead of pausing in a test drive and in free practice.
+    fn on_escape(&self) -> Escape {
+        match (self.mode, self.kind) {
+            (RaceMode::TestDrive, _) => Escape::Leave,
+            (RaceMode::Race, RunKind::FreePractice) => Escape::Finish,
+            (RaceMode::Race, RunKind::Race | RunKind::TimeAttack) => Escape::Pause,
+        }
+    }
+}
+
+/// How a race ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum RaceEnd {
+    /// Run to its end: the results.
+    Finished(Box<RaceResults>),
+    /// Given up: left early.
+    Left,
+    /// The game quit from the pause.
+    Quit,
+    /// The window closed, or the test drive is over.
+    Closed,
+}
+
+fn main() -> Result<()> {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    let cli = Cli::parse();
+
+    let root = locate_data_dir(cli.data.as_deref()).context(
+        "POD data directory not found: put the game beside DATA, pass --data or set OPEN_POD_DATA_DIR",
+    )?;
+    let mut data = GameData::new(DirSource::new(root));
+    match locate_save_dir(cli.save_dir.as_deref()) {
+        Some(saves) => {
+            log::info!("saving to {}", saves.display());
+            data = data.with_saves(DirSource::new(saves));
+        }
+        None => {
+            log::warn!("no save folder: pass --save-dir or set {SAVE_DIR_ENV}; nothing is saved");
+        }
+    }
+
+    let mut builder = raylib::init();
+    builder
+        .size(WIDTH as i32, HEIGHT as i32)
+        .title("open-pod")
+        .resizable()
+        .msaa_4x()
+        .log_level(TraceLogLevel::LOG_WARNING);
+    let (mut rl, thread) = builder.build();
+    // Escape is the menus' and the race's, not the window's.
+    rl.set_exit_key(None);
+    // No system pointer: the menus draw their glove, the race none.
+    rl.hide_cursor();
+
+    let music = match cli.music {
+        Playback::On => data.music_path(),
+        Playback::Off => None,
+    };
+    if let Some(path) = &music {
+        log::info!("music: {}", path.display());
+    }
+    let speakers = Speakers::start(music);
+    let mut pads = Pads::start();
+    let mut peripherals = Peripherals {
+        speakers: &speakers,
+        pads: &mut pads,
+        cheats: RaceCheats::default(),
+    };
+    let settings = menus::settings(&data, &cli, &speakers)?;
+    menus::save_settings(&data, &settings);
+    let mut display = display::Display::new(&cli, open_pod_menu::Resolution::new(WIDTH, HEIGHT));
+    display.apply(&mut rl, &settings.graphics);
+    speakers.output_settings().set(settings.sound);
+    if cli.race || cli.drive_ticks.is_some() {
+        let setup = RaceSetup::from_cli(&cli, &settings);
+        run_race(
+            &mut rl,
+            &thread,
+            &data,
+            &cli,
+            &setup,
+            &mut peripherals,
+            None,
+        )?;
+        return Ok(());
+    }
+    let cinema = Cinema::new(&data, &speakers, settings.language);
+    if cinema.start(&mut rl, &thread, peripherals.pads, settings.intro.into())? == Ending::Closed {
+        return Ok(());
+    }
+    let mut menus = Menus::load(&mut rl, &thread, &data, &cli, settings, &speakers)?
+        .with_cinema(cinema)
+        .with_display(display);
+    while let Some(Outcome::Race(choice)) = menus.run(&mut rl, &thread, &data, peripherals.pads)? {
+        let mut setup = menus.race_setup(&choice);
+        menus.seat_network(&mut setup);
+        match run_race(
+            &mut rl,
+            &thread,
+            &data,
+            &cli,
+            &setup,
+            &mut peripherals,
+            Some(&mut menus),
+        )? {
+            RaceEnd::Finished(mut results) => {
+                if setup.network.is_some() && setup.championship.is_some() {
+                    menus.renumber(&mut results);
+                }
+                menus.after_race(Some(*results));
+            }
+            RaceEnd::Left => {
+                menus.after_race(None);
+                // The others race on without this machine: the host retires its humans.
+                if setup.network.is_some() {
+                    menus.quit_session();
+                }
+            }
+            RaceEnd::Quit | RaceEnd::Closed => break,
+        }
+    }
+    Ok(())
+}
+
+/// The window's size until the settings are applied.
+const WIDTH: u32 = 1280;
+const HEIGHT: u32 = 800;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub(crate) fn setup(mode: RaceMode, kind: RunKind) -> RaceSetup {
+        RaceSetup {
+            mode,
+            kind,
+            ghosts: GhostChoice::None,
+            direction: TrackDirection::Forward,
+            track: String::new(),
+            car: String::new(),
+            settings: None,
+            gearbox: Gearbox::Automatic,
+            difficulty: Difficulty::Normal,
+            damage: DamageMode::Off,
+            opponents: 0,
+            laps: 1,
+            player: String::new(),
+            language: Language::English,
+            camera: open_pod_physics::CameraMode::ChaseFar,
+            players: open_pod_hud::Players::One,
+            second: None,
+            split: Split::Horizontal,
+            split_cameras: [open_pod_physics::CameraMode::SplitNear; 2],
+            championship: None,
+            finish: CarFinish::Plain,
+            network: None,
+            style: open_pod_menu::Style::Voodoo,
+        }
+    }
+
+    /// Escape pauses a race and a Time Attack run; a test drive it ends, back to the setup screen;
+    /// free practice it finishes, for the results.
+    #[test]
+    fn escape_pauses_a_race_and_ends_a_test_drive() {
+        assert_eq!(
+            setup(RaceMode::Race, RunKind::Race).on_escape(),
+            Escape::Pause
+        );
+        let attack = setup(RaceMode::Race, RunKind::TimeAttack);
+        assert_eq!(attack.on_escape(), Escape::Pause);
+        let drive = setup(RaceMode::TestDrive, RunKind::Race);
+        assert_eq!(drive.on_escape(), Escape::Leave);
+        let free = setup(RaceMode::Race, RunKind::FreePractice);
+        assert_eq!(free.on_escape(), Escape::Finish);
+    }
+}

@@ -1,0 +1,22 @@
+[package]
+name = "open-pod-render"
+description = "raylib adapter: uploads open-pod-mesh geometry to the GPU, orbit camera, debug drawing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true
+log.workspace = true
+open-pod-formats.workspace = true
+open-pod-frame.workspace = true
+open-pod-hud.workspace = true
+open-pod-math.workspace = true
+open-pod-mesh.workspace = true
+raylib = { workspace = true, features = ["SUPPORT_IMAGE_GENERATION"] }
+thiserror.workspace = true
+
+[lints]
+workspace = true

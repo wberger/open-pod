@@ -1,0 +1,133 @@
+# Checks every push and pull request; on main, the release workflow runs it before building.
+#
+#   linux          fmt, clippy, tests (FFmpeg built from source, cached)
+#   windows-build  the tests cross-built with MinGW, as the release package is
+#   windows        those tests run on Windows
+#   deny           licences, advisories, sources
+name: CI
+
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+  workflow_call:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_VERSION: 1.99.1
+  FFMPEG_OUT: target/ci-ffmpeg
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # raylib's GLFW (X11), its OpenGL check, gilrs (libudev), bindgen (libclang).
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev \
+            libudev-dev libgl1-mesa-dev clang libclang-dev
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: clippy, rustfmt
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.FFMPEG_OUT }}
+          key: ffmpeg-linux-${{ hashFiles('packaging/ffmpeg.sh') }}
+
+      - name: FFmpeg
+        run: |
+          . packaging/ffmpeg.sh
+          build_ffmpeg "$PWD/$FFMPEG_OUT"
+          echo "FFMPEG_DIR=$PWD/$FFMPEG_OUT/ffmpeg" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$PWD/$FFMPEG_OUT/ffmpeg/lib" >> "$GITHUB_ENV"
+
+      - uses: Swatinem/rust-cache@v2
+
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  windows-build:
+    runs-on: ubuntu-24.04
+    env:
+      TARGET: x86_64-pc-windows-gnu
+      CROSS: x86_64-w64-mingw32-
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 clang libclang-dev jq
+          sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-win32
+          sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-win32
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: ${{ env.TARGET }}
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.FFMPEG_OUT }}
+          key: ffmpeg-windows-${{ hashFiles('packaging/ffmpeg.sh') }}
+
+      # As packaging/windows/build.sh: Windows threads, static libgcc, no D3D headers.
+      - name: FFmpeg
+        run: |
+          . packaging/ffmpeg.sh
+          build_ffmpeg "$PWD/$FFMPEG_OUT" \
+            --target-os=mingw32 --arch=x86_64 --cross-prefix=$CROSS \
+            --enable-w32threads --disable-pthreads --extra-ldflags=-static-libgcc
+          rm -f "$FFMPEG_OUT"/ffmpeg/include/libavutil/hwcontext_d3d1*.h
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Tests
+        run: |
+          export FFMPEG_DIR=$PWD/$FFMPEG_OUT/ffmpeg
+          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=${CROSS}gcc
+          mkdir -p tests
+          cargo test --workspace --no-run --target $TARGET --message-format=json \
+            | jq -r 'select(.profile.test == true) | .executable | select(. != null)' \
+            | xargs -I{} cp {} tests/
+          cp "$FFMPEG_DIR"/bin/*.dll tests/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-tests
+          path: tests/
+          retention-days: 1
+
+  windows:
+    needs: windows-build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-tests
+          path: tests
+
+      - name: Tests
+        shell: bash
+        run: |
+          cd tests
+          for test in *.exe; do
+            echo "::group::$test"
+            ./"$test"
+            echo "::endgroup::"
+          done
+
+  deny:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2

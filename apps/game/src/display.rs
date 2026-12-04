@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The graphics options' display settings on the window: mode, size, V-Sync, frame limit. The
+//! command line's `--no-vsync` and `--fps` win over them.
+//!
+//! ```text
+//!  windowed ──resize──▶ windowed       any ──leave the old mode──▶ enter the new one
+//!  borderless: the monitor's size      exclusive: the window resized, then fullscreen
+//! ```
+
+use open_pod_menu::{GraphicsSettings, Resolution, VSync, WindowMode};
+use raylib::prelude::*;
+
+use crate::cli::Cli;
+
+/// A step from one window state to another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    LeaveFullscreen,
+    LeaveBorderless,
+    Resize(Resolution),
+    EnterFullscreen,
+    EnterBorderless,
+}
+
+/// The steps from the window as it stands to the one wanted.
+fn steps(from: (WindowMode, Resolution), to: (WindowMode, Resolution)) -> Vec<Step> {
+    if from == to || (from.0 == WindowMode::Borderless && to.0 == WindowMode::Borderless) {
+        return Vec::new();
+    }
+    let mut steps = Vec::new();
+    match from.0 {
+        WindowMode::Exclusive => steps.push(Step::LeaveFullscreen),
+        WindowMode::Borderless => steps.push(Step::LeaveBorderless),
+        WindowMode::Windowed => {}
+    }
+    match to.0 {
+        WindowMode::Windowed => steps.push(Step::Resize(to.1)),
+        WindowMode::Borderless => steps.push(Step::EnterBorderless),
+        WindowMode::Exclusive => steps.extend([Step::Resize(to.1), Step::EnterFullscreen]),
+    }
+    steps
+}
+
+/// The window as last set, and what the command line forces.
+pub(crate) struct Display {
+    window: (WindowMode, Resolution),
+    applied: Option<GraphicsSettings>,
+    vsync: Option<VSync>,
+    fps: Option<u32>,
+}
+
+impl Display {
+    /// The window as built: windowed at `size`.
+    pub(crate) fn new(cli: &Cli, size: Resolution) -> Self {
+        Self {
+            window: (WindowMode::Windowed, size),
+            applied: None,
+            vsync: cli.no_vsync.then_some(VSync::Off),
+            fps: (cli.fps > 0).then_some(cli.fps),
+        }
+    }
+
+    /// Brings the window to `settings` where it differs.
+    pub(crate) fn apply(&mut self, rl: &mut RaylibHandle, settings: &GraphicsSettings) {
+        if self.applied.as_ref() == Some(settings) {
+            return;
+        }
+        let wanted = (settings.window, settings.resolution);
+        for step in steps(self.window, wanted) {
+            match step {
+                Step::LeaveFullscreen | Step::EnterFullscreen => rl.toggle_fullscreen(),
+                Step::LeaveBorderless | Step::EnterBorderless => rl.toggle_borderless_windowed(),
+                Step::Resize(Resolution { width, height }) => {
+                    rl.set_window_size(width as i32, height as i32);
+                }
+            }
+        }
+        self.window = wanted;
+
+        let hint = WindowState::default().set_vsync_hint(true);
+        let vsync = self.vsync.unwrap_or(settings.vsync);
+        match vsync {
+            VSync::On => rl.set_window_state(hint),
+            VSync::Off => rl.clear_window_state(hint),
+        }
+        let limit = self.fps.unwrap_or(settings.frame_rate.hz());
+        let refresh = get_monitor_refresh_rate(get_current_monitor()).max(0) as u32;
+        let pacing = pacing(vsync, limit, refresh);
+        // Always: raylib sets it only when V-Sync or fullscreen change, so a limit's interval
+        // (4 at 60 on 240 Hz) would stay after the limit is gone.
+        glfw::swap_interval(pacing.interval);
+        rl.set_target_fps(pacing.limiter);
+        self.applied = Some(*settings);
+    }
+}
+
+/// raylib's limiter off.
+const NO_LIMITER: u32 = 0;
+
+/// How the frames are paced: each shown for `interval` refreshes (0: V-Sync off), and raylib's
+/// limiter (in frames a second; [`NO_LIMITER`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Pacing {
+    interval: u32,
+    limiter: u32,
+}
+
+/// With several refreshes a frame, raylib's limiter runs this much faster than the limit (in
+/// 1/x): a net should the driver take the interval for 1 (Wayland), never waiting where the
+/// refresh paces.
+const NET_MARGIN: u32 = 20;
+
+/// How far a refresh rate may be from a multiple of the limit, in Hz: rates are whole numbers,
+/// 59.94 Hz may read 59.
+const REFRESH_SLACK: u32 = 1;
+
+/// The pacing of a frame `limit` (0: none) on a display of `refresh` Hz (0: unknown). With
+/// V-Sync, the refresh paces the frames wherever it can, exactly: raylib's limiter sleeps,
+/// overshooting about 0.5 ms on Windows (240 at 240 Hz gave 209 fps), and out of step with the
+/// refresh (60 at 240 Hz: frames shown 3, 4 or 5 refreshes, a stutter).
+fn pacing(vsync: VSync, limit: u32, refresh: u32) -> Pacing {
+    let paced = |interval| Pacing {
+        interval,
+        limiter: NO_LIMITER,
+    };
+    let limited = |interval| Pacing {
+        interval,
+        limiter: limit,
+    };
+    match vsync {
+        VSync::Off => limited(0),
+        VSync::On if limit == 0 => paced(1),
+        VSync::On if refresh == 0 => limited(1),
+        VSync::On if limit >= refresh => paced(1),
+        VSync::On => {
+            // The nearest whole number of refreshes a frame.
+            let interval = (refresh + limit / 2) / limit;
+            if (interval * limit).abs_diff(refresh) <= REFRESH_SLACK {
+                Pacing {
+                    interval,
+                    limiter: limit + limit.div_ceil(NET_MARGIN),
+                }
+            } else {
+                limited(1)
+            }
+        }
+    }
+}
+
+/// GLFW's swap interval, which raylib sets only to 0 or 1.
+#[allow(unsafe_code)]
+mod glfw {
+    use std::ffi::c_int;
+
+    unsafe extern "C" {
+        fn glfwSwapInterval(interval: c_int);
+    }
+
+    /// Shows each frame for `refreshes` refreshes. Called on the main thread, which holds the
+    /// window's OpenGL context, after raylib's own calls (fullscreen, V-Sync) reset it.
+    pub(super) fn swap_interval(refreshes: u32) {
+        let refreshes = c_int::try_from(refreshes).unwrap_or(1);
+        // SAFETY: GLFW is initialised and the window's context current on this thread from
+        // raylib's `InitWindow` on; the call only sets the context's swap interval.
+        unsafe { glfwSwapInterval(refreshes) }
+    }
+}
+
+/// The monitor the window is on, in pixels.
+pub(crate) fn monitor() -> Resolution {
+    let monitor = get_current_monitor();
+    Resolution::new(
+        get_monitor_width(monitor).max(0) as u32,
+        get_monitor_height(monitor).max(0) as u32,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// With V-Sync, the refresh paces the frames wherever it can: the limiter's sleep
+    /// overshoots (240 Hz limited at 240 ran at 209 fps) and is not in step with the refresh
+    /// (60 at 240 Hz shown for 3, 4 or 5 refreshes: stutter). A limit dividing the refresh
+    /// shows each frame for as many refreshes; another limit, or no V-Sync, takes the limiter.
+    #[test]
+    fn v_sync_paces_wherever_the_refresh_can() {
+        let limited = |interval, limiter| Pacing { interval, limiter };
+        let paced = |interval| limited(interval, NO_LIMITER);
+        assert_eq!(pacing(VSync::On, 240, 240), paced(1));
+        assert_eq!(pacing(VSync::On, 240, 144), paced(1));
+        assert_eq!(pacing(VSync::On, 0, 240), paced(1));
+        assert_eq!(pacing(VSync::On, 60, 60), paced(1));
+        // Several refreshes a frame, the limiter a little faster as a net, should a driver
+        // (Wayland's) take the interval for 1: it never waits where the refresh paces.
+        assert_eq!(pacing(VSync::On, 60, 240), limited(4, 63));
+        assert_eq!(
+            pacing(VSync::On, 60, 239),
+            limited(4, 63),
+            "a refresh rounded down"
+        );
+        assert_eq!(pacing(VSync::On, 120, 240), limited(2, 126));
+
+        assert_eq!(pacing(VSync::On, 60, 144), limited(1, 60));
+        assert_eq!(
+            pacing(VSync::On, 240, 0),
+            limited(1, 240),
+            "refresh unknown"
+        );
+        assert_eq!(pacing(VSync::Off, 60, 240), limited(0, 60));
+    }
+
+    const SMALL: Resolution = Resolution::new(1280, 800);
+    const LARGE: Resolution = Resolution::new(1920, 1080);
+
+    /// A window resizes; exclusive leaves and enters fullscreen around a new size; borderless
+    /// keeps the monitor's size whatever the resolution.
+    #[test]
+    fn the_steps_leave_the_old_mode_and_enter_the_new() {
+        let windowed = |size| (WindowMode::Windowed, size);
+        let exclusive = |size| (WindowMode::Exclusive, size);
+        let borderless = |size| (WindowMode::Borderless, size);
+        assert_eq!(steps(windowed(SMALL), windowed(SMALL)), []);
+        assert_eq!(
+            steps(windowed(SMALL), windowed(LARGE)),
+            [Step::Resize(LARGE)]
+        );
+        assert_eq!(
+            steps(exclusive(SMALL), exclusive(LARGE)),
+            [
+                Step::LeaveFullscreen,
+                Step::Resize(LARGE),
+                Step::EnterFullscreen
+            ]
+        );
+        assert_eq!(
+            steps(borderless(SMALL), windowed(SMALL)),
+            [Step::LeaveBorderless, Step::Resize(SMALL)]
+        );
+        assert_eq!(steps(borderless(SMALL), borderless(LARGE)), []);
+        assert_eq!(
+            steps(windowed(SMALL), borderless(SMALL)),
+            [Step::EnterBorderless]
+        );
+    }
+}

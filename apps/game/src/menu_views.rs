@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The 3-D views the menus ask for (`open_pod_menu::ModelView`): the look screen's style preview, a
+//! track seen from behind its grid in the style chosen; the car choice's model, turning, a new car
+//! cross-faded in. Each is loaded once and kept while it is asked for.
+
+use std::time::Instant;
+
+use anyhow::Result;
+use open_pod_data::{AssetSource, GameData};
+use open_pod_menu::{CarFinish, ModelKind, ModelView, Style};
+use open_pod_mesh::TextureAtlas;
+use open_pod_mesh::chrome::ChromeMap;
+use open_pod_mesh::{SceneOptions, TrackMarkers, TrackScene, VehicleScene};
+use open_pod_render::{
+    CarLook, CrossFadePass, GpuScene, GpuSky, GpuTrack, OrbitCamera, Viewport, menu_viewport,
+};
+use raylib::prelude::*;
+
+use crate::cross_fade::CrossFade;
+use crate::look;
+
+/// The preview's track: its sky, hazy panorama and decor differ most between the styles.
+pub(crate) const PREVIEW_TRACK: &str = "POMPEII";
+/// The preview's camera: behind the first grid slot and above it, looking past it.
+const BEHIND: f32 = 25.0;
+const ABOVE: f32 = 14.0;
+const AHEAD: f32 = 60.0;
+const TARGET_ABOVE: f32 = 14.0;
+/// The model's turn: once in 5 s.
+const TURN_SECONDS: f32 = 5.0;
+const TURN: f32 = std::f32::consts::TAU / TURN_SECONDS;
+
+/// A track drawn in a style.
+struct StylePreview {
+    style: Style,
+    track: String,
+    gpu: GpuTrack,
+    sky: GpuSky,
+    eye: glam::Vec3,
+    target: glam::Vec3,
+    fov: f32,
+}
+
+/// A car's model.
+struct CarModel {
+    file: String,
+    style: Style,
+    finish: CarFinish,
+    gpu: GpuScene,
+    camera: OrbitCamera,
+    /// `DURAL`'s chrome, with the atlas it maps into.
+    chrome: Option<(ChromeMap, TextureAtlas)>,
+}
+
+/// The views loaded.
+pub(crate) struct MenuViews {
+    preview: Option<StylePreview>,
+    car: CrossFade<CarModel>,
+    started: Instant,
+    /// The last frame drawn, or the end of a car's load, which stalls a frame: the fade
+    /// starts after it.
+    last_frame: Instant,
+}
+
+impl MenuViews {
+    pub(crate) fn new() -> Self {
+        Self {
+            preview: None,
+            car: CrossFade::new(),
+            started: Instant::now(),
+            last_frame: Instant::now(),
+        }
+    }
+
+    /// Loads what `views` ask for and is not loaded: the preview on `track`, the cars in
+    /// `style`. A view that fails to load is left out, logged.
+    pub(crate) fn prepare<S: AssetSource>(
+        &mut self,
+        rl: &mut RaylibHandle,
+        thread: &RaylibThread,
+        data: &GameData<S>,
+        views: &[ModelView],
+        track: &str,
+        style: Style,
+    ) {
+        for view in views {
+            let loaded = match &view.kind {
+                ModelKind::StylePreview(wanted) => {
+                    let current = self.preview.as_ref().map(|p| (p.style, p.track.as_str()));
+                    if current == Some((*wanted, track)) {
+                        continue;
+                    }
+                    preview(rl, thread, data, *wanted, track).map(|p| self.preview = Some(p))
+                }
+                ModelKind::Car(file, finish) => {
+                    let newest = self.car.newest();
+                    if newest
+                        .is_some_and(|c| (&c.file, c.style, c.finish) == (file, style, *finish))
+                    {
+                        continue;
+                    }
+                    let same_car = newest.is_some_and(|c| c.file == *file);
+                    let loaded = car_model(rl, thread, data, file, style, *finish);
+                    self.last_frame = Instant::now();
+                    // Only a change of car fades; a new look of the same car replaces it.
+                    loaded.map(|c| {
+                        if same_car {
+                            self.car.restyle(c);
+                        } else {
+                            self.car.change(c);
+                        }
+                    })
+                }
+            };
+            if let Err(error) = loaded {
+                log::warn!("menu view not shown: {error:#}");
+            }
+        }
+    }
+
+    /// Draws the views over the menu, on a screen of `screen` pixels.
+    pub(crate) fn draw(
+        &mut self,
+        d: &mut RaylibDrawHandle<'_>,
+        screen: (i32, i32),
+        views: &[ModelView],
+    ) {
+        let seconds = self.started.elapsed().as_secs_f32();
+        for view in views {
+            let viewport = menu_viewport(screen, &view.frame);
+            match &view.kind {
+                ModelKind::StylePreview(_) => {
+                    if let Some(preview) = &mut self.preview {
+                        draw_preview(d, preview, viewport, screen, seconds);
+                    }
+                }
+                ModelKind::Car(..) => {
+                    let yaw = seconds * TURN;
+                    let alpha = self.car.alpha();
+                    match self.car.models_mut() {
+                        (Some(shown), None) => draw_car(d, shown, viewport, screen, yaw, None),
+                        (Some(shown), Some(incoming)) => {
+                            let outgoing = Some((CrossFadePass::Outgoing, alpha));
+                            draw_car(d, shown, viewport, screen, yaw, outgoing);
+                            let incoming_pass = Some((CrossFadePass::Incoming, alpha));
+                            draw_car(d, incoming, viewport, screen, yaw, incoming_pass);
+                        }
+                        (None, _) => {}
+                    }
+                    let now = Instant::now();
+                    self.car
+                        .advance(now.duration_since(self.last_frame).as_secs_f32());
+                    self.last_frame = now;
+                }
+            }
+        }
+    }
+}
+
+/// The track in `style`, seen from behind its first grid slot.
+fn preview<S: AssetSource>(
+    rl: &mut RaylibHandle,
+    thread: &RaylibThread,
+    data: &GameData<S>,
+    style: Style,
+    name: &str,
+) -> Result<StylePreview> {
+    let entry = data
+        .tracks(look::variant(style))?
+        .into_iter()
+        .find(|t| t.id.eq_ignore_ascii_case(name))
+        .ok_or_else(|| anyhow::anyhow!("track {name} not found"))?;
+    let track = look::load_track(data, style, &entry)?;
+    let profile = look::profile(style);
+    let scene = TrackScene::from_track(&track, profile);
+    let mut gpu = GpuTrack::upload(rl, thread, &scene, profile)?;
+    gpu.set_view(open_pod_render::TrackView::Game);
+    let sky = GpuSky::upload(rl, thread, &scene.sky, profile, look::sky_style(style))?;
+    let start = TrackMarkers::new(&track, &track.forward, 0)
+        .start
+        .ok_or_else(|| anyhow::anyhow!("track {name} has no grid"))?;
+    Ok(StylePreview {
+        style,
+        track: name.to_owned(),
+        gpu,
+        sky,
+        eye: start.position - start.forward * BEHIND + glam::Vec3::Y * ABOVE,
+        target: start.position + start.forward * AHEAD + glam::Vec3::Y * TARGET_ABOVE,
+        fov: open_pod_render::game_fov_degrees(profile),
+    })
+}
+
+fn draw_preview(
+    d: &mut RaylibDrawHandle<'_>,
+    preview: &mut StylePreview,
+    viewport: Viewport,
+    screen: (i32, i32),
+    seconds: f32,
+) {
+    let vector = |v: glam::Vec3| Vector3::new(v.x, v.y, v.z);
+    let camera = Camera3D::perspective(
+        vector(preview.eye),
+        vector(preview.target),
+        Vector3::new(0.0, 1.0, 0.0),
+        viewport.fov_degrees(preview.fov, screen.1),
+    );
+    {
+        let mut d3 = d.begin_mode3D(camera);
+        viewport.project(&camera, screen.1);
+        preview.sky.draw(&mut d3, preview.eye, seconds);
+        preview
+            .gpu
+            .draw(&mut d3, |_| true, |_| true, open_pod_render::Fill::Solid);
+    }
+    Viewport::restore(screen);
+}
+
+/// Draws `car` turned by `yaw`: solid, or as one side of the cross-fade.
+fn draw_car(
+    d: &mut RaylibDrawHandle<'_>,
+    car: &mut CarModel,
+    viewport: Viewport,
+    screen: (i32, i32),
+    yaw: f32,
+    fade: Option<(CrossFadePass, u8)>,
+) {
+    car.camera.yaw = yaw;
+    let camera = car.camera.to_camera3d();
+    car.map_chrome(&camera);
+    {
+        let mut d3 = d.begin_mode3D(camera);
+        viewport.project(&camera, screen.1);
+        let options = SceneOptions::default();
+        match fade {
+            None => car
+                .gpu
+                .draw(&mut d3, &options, open_pod_render::Fill::Solid),
+            Some((pass, alpha)) => car.gpu.draw_cross_fade(&mut d3, &options, pass, alpha),
+        }
+    }
+    Viewport::restore(screen);
+}
+
+impl CarModel {
+    /// The chrome as the camera sees the model: its parts stand where built.
+    fn map_chrome(&mut self, camera: &Camera3D) {
+        let Some((chrome, atlas)) = &self.chrome else {
+            return;
+        };
+        let vector = |v: Vector3| glam::Vec3::new(v.x, v.y, v.z);
+        let eye = vector(camera.position);
+        let forward = (vector(camera.target) - eye).normalize_or_zero();
+        let options = SceneOptions::default();
+        let mapped = chrome.map(
+            atlas,
+            |kind| options.shows(kind),
+            |_| glam::Mat4::IDENTITY,
+            (eye, forward),
+        );
+        for (kind, uvs) in mapped {
+            self.gpu.set_uvs(kind, &uvs);
+        }
+    }
+}
+
+/// The car's model in `style`, framed whole; chromed and welded as `DURAL` leaves it.
+fn car_model<S: AssetSource>(
+    rl: &mut RaylibHandle,
+    thread: &RaylibThread,
+    data: &GameData<S>,
+    file: &str,
+    style: Style,
+    finish: CarFinish,
+) -> Result<CarModel> {
+    let entry = data
+        .cars(look::variant(style))?
+        .into_iter()
+        .find(|c| c.id.eq_ignore_ascii_case(file))
+        .ok_or_else(|| anyhow::anyhow!("car {file} not found"))?;
+    let mut car = look::load_car(data, style, &entry)?;
+    let profile = look::profile(style);
+    let scene = match finish {
+        CarFinish::Chrome => {
+            open_pod_mesh::chrome::melt_normals(&mut car.models);
+            let page = data.load_chrome(crate::chrome_variant(&car))?;
+            VehicleScene::from_car_chromed(&car, profile, &page)
+        }
+        CarFinish::Plain => VehicleScene::from_car(&car, profile),
+    };
+    let (lo, hi) = scene
+        .bounds(&SceneOptions::default())
+        .ok_or_else(|| anyhow::anyhow!("car {file} has no geometry"))?;
+    Ok(CarModel {
+        file: file.to_owned(),
+        style,
+        finish,
+        gpu: GpuScene::upload(rl, thread, &scene, profile, CarLook::Solid)?,
+        camera: OrbitCamera::framing(lo, hi),
+        chrome: ChromeMap::of(&scene).map(|map| (map, scene.atlas.clone())),
+    })
+}

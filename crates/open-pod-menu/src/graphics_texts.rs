@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The graphics options' words: the port's own, as the original has none. Without accents,
+//! which the menu fonts lack.
+
+use open_pod_data::Language;
+
+use crate::graphics_settings::{CarView, FrameRate, Style, VSync, WindowMode};
+use crate::{Resolution, Split};
+
+/// A screen's or a row's words.
+pub(crate) struct Words {
+    /// The screen's title.
+    pub(crate) graphics: &'static str,
+    /// The connection screen's title (menu 53): main menu's button's words (picture 280).
+    pub(crate) multi_player: &'static str,
+    /// The rows: mode, resolution, V-Sync, FPS limit, style, split, car choice.
+    pub(crate) rows: [&'static str; 7],
+    /// Windowed, borderless, exclusive.
+    pub(crate) windows: [&'static str; 3],
+    /// On, off.
+    pub(crate) switch: [&'static str; 2],
+    /// No frame limit.
+    pub(crate) unlimited: &'static str,
+    /// Software, 3dfx, optimized.
+    pub(crate) styles: [&'static str; 3],
+    /// Horizontal, vertical.
+    pub(crate) splits: [&'static str; 2],
+    /// Portraits, models.
+    pub(crate) cars: [&'static str; 2],
+}
+
+const ENGLISH: Words = Words {
+    graphics: "Graphics",
+    multi_player: "Multi Players",
+    rows: [
+        "Mode",
+        "Resolution",
+        "V-Sync",
+        "FPS Limit",
+        "Style",
+        "Split screen",
+        "Car choice",
+    ],
+    windows: ["Windowed", "Borderless", "Fullscreen"],
+    switch: ["On", "Off"],
+    unlimited: "Unlimited",
+    styles: ["Software", "3dfx", "Optimized"],
+    splits: ["Horizontal", "Vertical"],
+    cars: ["Portraits", "3D models"],
+};
+
+const FRENCH: Words = Words {
+    graphics: "Graphismes",
+    multi_player: "Multi Joueurs",
+    rows: [
+        "Mode",
+        "Resolution",
+        "Synchro V",
+        "Limite FPS",
+        "Style",
+        "Ecran partage",
+        "Voitures",
+    ],
+    windows: ["Fenetre", "Sans bordure", "Plein ecran"],
+    switch: ["Oui", "Non"],
+    unlimited: "Illimite",
+    styles: ["Logiciel", "3dfx", "Optimise"],
+    splits: ["Horizontal", "Vertical"],
+    cars: ["Portraits", "Modeles 3D"],
+};
+
+const GERMAN: Words = Words {
+    graphics: "Grafik",
+    multi_player: "Mehrspieler",
+    rows: [
+        "Modus",
+        "Aufloesung",
+        "V-Sync",
+        "FPS-Limit",
+        "Stil",
+        "Geteilt",
+        "Autowahl",
+    ],
+    windows: ["Fenster", "Rahmenlos", "Vollbild"],
+    switch: ["An", "Aus"],
+    unlimited: "Unbegrenzt",
+    styles: ["Software", "3dfx", "Optimiert"],
+    splits: ["Horizontal", "Vertikal"],
+    cars: ["Bilder", "3D-Modelle"],
+};
+
+const SPANISH: Words = Words {
+    graphics: "Graficos",
+    multi_player: "Varios Jugadores",
+    rows: [
+        "Modo",
+        "Resolucion",
+        "V-Sync",
+        "Limite FPS",
+        "Estilo",
+        "Dividida",
+        "Coches",
+    ],
+    windows: ["Ventana", "Sin bordes", "Completa"],
+    switch: ["Si", "No"],
+    unlimited: "Ilimitado",
+    styles: ["Software", "3dfx", "Optimizado"],
+    splits: ["Horizontal", "Vertical"],
+    cars: ["Imagenes", "Modelos 3D"],
+};
+
+const ITALIAN: Words = Words {
+    graphics: "Grafica",
+    multi_player: "Piu' Giocatori",
+    rows: [
+        "Modalita",
+        "Risoluzione",
+        "V-Sync",
+        "Limite FPS",
+        "Stile",
+        "Diviso",
+        "Auto",
+    ],
+    windows: ["Finestra", "Senza bordi", "Intero"],
+    switch: ["Si", "No"],
+    unlimited: "Illimitato",
+    styles: ["Software", "3dfx", "Ottimizzato"],
+    splits: ["Orizzontale", "Verticale"],
+    cars: ["Immagini", "Modelli 3D"],
+};
+
+/// The words in `language`.
+pub(crate) const fn words(language: Language) -> &'static Words {
+    match language {
+        Language::English => &ENGLISH,
+        Language::French => &FRENCH,
+        Language::German => &GERMAN,
+        Language::Spanish => &SPANISH,
+        Language::Italian => &ITALIAN,
+    }
+}
+
+impl Words {
+    pub(crate) const fn window(&self, mode: WindowMode) -> &'static str {
+        self.windows[match mode {
+            WindowMode::Windowed => 0,
+            WindowMode::Borderless => 1,
+            WindowMode::Exclusive => 2,
+        }]
+    }
+
+    pub(crate) const fn vsync(&self, vsync: VSync) -> &'static str {
+        self.switch[match vsync {
+            VSync::On => 0,
+            VSync::Off => 1,
+        }]
+    }
+
+    pub(crate) const fn style(&self, style: Style) -> &'static str {
+        self.styles[match style {
+            Style::Software => 0,
+            Style::Voodoo => 1,
+            Style::Optimized => 2,
+        }]
+    }
+
+    pub(crate) const fn split(&self, split: Split) -> &'static str {
+        self.splits[match split {
+            Split::Horizontal => 0,
+            Split::Vertical => 1,
+        }]
+    }
+
+    pub(crate) const fn cars(&self, cars: CarView) -> &'static str {
+        self.cars[match cars {
+            CarView::Portrait => 0,
+            CarView::Model => 1,
+        }]
+    }
+}
+
+/// `1280 x 800`.
+pub(crate) fn resolution(Resolution { width, height }: Resolution) -> String {
+    format!("{width} x {height}")
+}
+
+/// `60 Hz`, or no limit's word.
+pub(crate) fn frame_rate(rate: FrameRate, words: &Words) -> String {
+    match rate {
+        FrameRate::Unlimited => words.unlimited.to_owned(),
+        FrameRate::Hz60 | FrameRate::Hz120 | FrameRate::Hz240 => format!("{} Hz", rate.hz()),
+    }
+}

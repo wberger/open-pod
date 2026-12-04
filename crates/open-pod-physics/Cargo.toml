@@ -1,0 +1,18 @@
+[package]
+name = "open-pod-physics"
+description = "Port of the POD car physics, bit for bit in 16.16 fixed point"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+open-pod-formats.workspace = true
+open-pod-math.workspace = true
+
+[dev-dependencies]
+open-pod-data.workspace = true
+
+[lints]
+workspace = true

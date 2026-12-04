@@ -1,0 +1,18 @@
+[package]
+name = "open-pod-hud"
+description = "The in-race HUD: layout, elements and time panel, as text draws"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+open-pod-formats.workspace = true
+open-pod-math.workspace = true
+
+[dev-dependencies]
+open-pod-data.workspace = true
+
+[lints]
+workspace = true

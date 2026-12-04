@@ -1,0 +1,26 @@
+open-pod
+Copyright (C) 2026 Wolfgang Berger
+
+open-pod is free software: you can redistribute it and/or modify it under the terms of the GNU
+General Public License as published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version. See LICENSE.
+
+open-pod is a re-implementation of POD (Planet of Death). It is not affiliated with or endorsed
+by the rights holder of POD. It contains none of the original game's code or data; playing it
+needs a copy of the original game's DATA folder.
+
+Third-party software
+--------------------
+
+FFmpeg (https://ffmpeg.org), LGPL-2.1-or-later.
+  The game links it dynamically for the films. The release packages ship FFmpeg's shared
+  libraries, built without GPL parts, with its licence and configure line under
+  licenses/ffmpeg/ and its source tarball beside the package. The libraries can be replaced.
+
+raylib (https://www.raylib.com), Zlib.
+  Built from source and linked statically through the raylib-sys crate.
+
+Rust crates
+  The crates listed in Cargo.lock, each under its own licence (MIT, Apache-2.0, BSD, ISC,
+  Zlib, MPL-2.0, Unicode-3.0 and similar permissive licences). `cargo deny check licenses`
+  lists them.

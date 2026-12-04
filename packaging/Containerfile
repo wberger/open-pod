@@ -1,0 +1,29 @@
+# Build images for the packages; run them with container.sh.
+#   linux:   Ubuntu 22.04, so the AppImage needs glibc 2.35 at least (not the build PC's)
+#   windows: Ubuntu 24.04, for a newer MinGW-w64 (11)
+# The workspace is mounted at /work; nothing of it is copied in. The toolchain is in /opt; the
+# registry (CARGO_HOME) is set at run time, in the mounted target dir.
+ARG RUST_VERSION=1.99.1
+
+FROM ubuntu:22.04 AS linux
+ARG RUST_VERSION
+ENV RUSTUP_HOME=/opt/rustup PATH=/opt/cargo/bin:$PATH
+COPY container-setup.sh /opt/
+# raylib's GLFW (X11 only), its CMake's OpenGL check, and gilrs (libudev).
+RUN /opt/container-setup.sh $RUST_VERSION \
+        libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev libudev-dev \
+        libgl1-mesa-dev \
+    && chmod -R a+rwX /opt/rustup
+CMD ["/work/packaging/appimage/build.sh"]
+
+FROM ubuntu:24.04 AS windows
+ARG RUST_VERSION
+ENV RUSTUP_HOME=/opt/rustup PATH=/opt/cargo/bin:$PATH
+COPY container-setup.sh /opt/
+# g++ only for raylib's CMake project check.
+RUN /opt/container-setup.sh $RUST_VERSION gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 \
+    && update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-win32 \
+    && update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-win32 \
+    && rustup target add x86_64-pc-windows-gnu \
+    && chmod -R a+rwX /opt/rustup
+CMD ["/work/packaging/windows/build.sh"]
