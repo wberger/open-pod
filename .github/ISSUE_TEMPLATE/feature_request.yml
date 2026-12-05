@@ -1,0 +1,11 @@
+name: Feature request
+description: Something the original or open-pod lacks.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What and why
+      description: The feature, and what it would let you do. Does the original game have it?
+    validations:
+      required: true

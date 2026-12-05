@@ -370,6 +370,12 @@ helped this project greatly.
 
 Their work for the POD community is awesome.
 
+## Reporting issues
+
+Open an [issue](https://github.com/wberger/open-pod/issues/new/choose) and fill in the form:
+the version (`--version`), system, game data, graphics style, steps to reproduce and the log
+(with `RUST_LOG=debug`). One problem per issue; try the latest release first.
+
 ## Contributing
 
 `main` holds the releases, `develop` the next one. Branch features off `develop` and open pull

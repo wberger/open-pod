@@ -1,0 +1,117 @@
+name: Bug report
+description: Something works wrong, differently from the original, or not at all.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One problem per issue. Search the [issues](https://github.com/wberger/open-pod/issues)
+        and the README's [Troubleshooting](https://github.com/wberger/open-pod#troubleshooting)
+        first, and try the [latest release](https://github.com/wberger/open-pod/releases/latest).
+
+  - type: input
+    id: version
+    attributes:
+      label: open-pod version
+      description: "`open-pod --version` (or `./open-pod-x86_64.AppImage --version`)"
+      placeholder: open-pod 1.1.1
+    validations:
+      required: true
+
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Linux (AppImage)
+        - Linux (built from source)
+        - Windows
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: system-details
+    attributes:
+      label: System details
+      description: Distribution or Windows version, GPU and driver
+      placeholder: Ubuntu 24.04, AMD RX 6600, Mesa 25.1
+    validations:
+      required: true
+
+  - type: dropdown
+    id: data
+    attributes:
+      label: Game data
+      description: Where your `DATA` folder comes from
+      options:
+        - GOG
+        - Ubisoft (POD Gold)
+        - Original CD
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: style
+    attributes:
+      label: Graphics style
+      description: Options → Graphics → Style
+      options:
+        - Software
+        - 3dfx
+        - Optimized
+        - Does not matter / not in a race
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you see, and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: From the start of the game. Name the menu, track, car and mode.
+      placeholder: |
+        1. Single race, track Beltane, car Bakar
+        2. Drive through the first tunnel
+        3. The car falls through the road
+    validations:
+      required: true
+
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How often
+      options:
+        - Every time
+        - Sometimes
+        - Once
+    validations:
+      required: true
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        The whole output from the start of the game until the problem.
+        Linux: run it from a terminal, e.g. `RUST_LOG=debug ./open-pod-x86_64.AppImage 2>&1 | tee open-pod.log`.
+        Windows: copy it from the console window, started with `set RUST_LOG=debug` first.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots, video, settings
+      description: |
+        Drag files here. For settings or controls problems, attach `settings.toml` or
+        `controls.toml` from the save folder. For crashes, attach the full panic message.
