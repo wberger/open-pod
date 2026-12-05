@@ -200,13 +200,9 @@ impl Film {
                 self.ended = true;
                 self.pictures.decoder.send_eof()?;
                 self.pictures.receive(&mut self.decoded)?;
-                if let Some(held) = self
-                    .pictures
-                    .reorder
-                    .as_mut()
-                    .and_then(|(reorder, _)| reorder.flush())
-                {
-                    self.decoded.push_back(Decoded::Picture(held));
+                if let Some((reorder, _)) = &mut self.pictures.reorder {
+                    self.decoded
+                        .extend(reorder.flush().into_iter().map(Decoded::Picture));
                 }
                 if let Some(sound) = &mut self.sound {
                     sound.send(None, &mut self.decoded)?;

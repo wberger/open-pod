@@ -119,6 +119,33 @@ fn the_intro_runs_forward() {
     assert_eq!(jumps, 0);
 }
 
+/// The intro's first two B-frame groups, from 45 s, show every frame: none left out. (A group
+/// cut short by an intra frame, as the next, loses its packed inter picture in `FFmpeg`.)
+#[test]
+fn the_intro_shows_every_frame() {
+    const FRAME_MS: u32 = 40;
+    const FROM_MS: u32 = 1131 * FRAME_MS;
+    const TO_MS: u32 = 1160 * FRAME_MS;
+    let Some(path) = film_path("intropod.avi") else {
+        return;
+    };
+    let mut film = Film::open(&path, 0, RATE).unwrap();
+    let mut times = Vec::new();
+    while let Some(decoded) = film.decode().unwrap() {
+        if let Decoded::Picture(picture) = decoded {
+            if picture.milliseconds > TO_MS {
+                break;
+            }
+            if picture.milliseconds >= FROM_MS {
+                times.push(picture.milliseconds);
+            }
+        }
+    }
+    times.dedup();
+    let expected: Vec<_> = (FROM_MS..=TO_MS).step_by(FRAME_MS as usize).collect();
+    assert_eq!(times, expected);
+}
+
 /// The picture shown at `ms` in a full decode.
 fn shown_at(film: &mut Film, ms: u32) -> Vec<u8> {
     let mut shown = Vec::new();
