@@ -35,16 +35,16 @@ Disclaimer: open-pod was built with AI assistance.
 
 - **Platforms:** a native 64-bit program for Linux and Windows, written in Rust on raylib.
 - **Frame-rate-independent physics:** the original runs one physics step per frame, so the
-  game runs too fast at high frame rates. The port steps the physics at a fixed 59.5 ticks per
-  second, the original's pace, whatever the frame rate. The same inputs give the same race at
-  60 or 240 Hz.
+  game runs too fast at high frame rates. The port steps the physics at a fixed rate, the
+  original's pace, whatever the frame rate. The same inputs give the same race at 60 or 240 Hz.
 - **Display:** windowed, borderless or fullscreen at any resolution, with V-Sync and an
   optional frame limit. Frames between physics ticks are interpolated.
 - **Graphics styles:** Software (the MMX version's files), 3dfx, or Optimized (the richer
   file of each). The 3dfx sky's hard edges are faded out, and faulty car shadows in the data
   are corrected.
-- **Network:** a new rollback implementation for LAN and peer-to-peer internet play. The
-  original's IPX, modem, serial and game service connections are not supported.
+- **Network:** a new rollback implementation for LAN and peer-to-peer internet play.
+  Internet games use the public servers of [iroh](https://www.iroh.computer) (run by n0) to
+  connect, and to pass the encrypted game traffic on when no direct connection is possible.
 - **Split screen:** side by side in addition to top / bottom, for better use of widescreen
   monitors.
 - **Sound:** no skipped, cut-off or crackling sounds, and lower latency.
@@ -77,7 +77,8 @@ POD GOLD/
 
 On Linux, make the file executable: `chmod +x open-pod-x86_64.AppImage`.
 
-If `DATA` is somewhere else, pass `--data /path/to/DATA` or set `OPEN_POD_DATA_DIR`.
+If `DATA` is somewhere else, the game asks for the game's folder at the first start and keeps
+the choice. Or pass `--data /path/to/DATA`, or set `OPEN_POD_DATA_DIR`.
 
 ### 3. Start
 
@@ -125,7 +126,7 @@ right away. To drive with one, bind it under Options → Controls.
   | FPS limit | none, 60, 120, 240 |
   | Style | Software (the MMX version's files), 3dfx (the Voodoo version's), Optimized (the better part of each) |
   | Split | horizontal (top / bottom), vertical (side by side) |
-  | Car choice | portrait or turning 3-D model |
+  | Car choice | turning 3-D model (the default) or portrait |
 
   A style is offered only if its files are present for every track and car.
 
@@ -143,12 +144,14 @@ You can change it with `--save-dir DIR` or `OPEN_POD_SAVE_DIR`.
 
 | File | Contents |
 |---|---|
-| `settings.toml` | options, graphics, last track, car, cameras, unlocked mirrored tracks |
+| `settings.toml` | options, graphics, last track, car, cameras, unlocked mirrored tracks, the `DATA` folder chosen at the first start |
 | `controls.toml` | key and gamepad bindings |
-| `RECORDS/`, `Params/`, `ChShip/` | best times and ghosts, car setups, championship saves |
+| `RECORDS/`, `FANTOME/`, `Params/`, `ChShip/` | best times, ghosts, car setups, championship saves |
+| `Export/`, `Load/` | exported ghosts, ghosts to import |
+| `BINARY/SCRIPTS/` | the car lists after a car swap |
 
-The menus write both files. You can edit them by hand while the game is closed. A broken
-`settings.toml` falls back to the defaults.
+The menus write `settings.toml` and `controls.toml`. You can edit them by hand while the game
+is closed. A broken `settings.toml` falls back to the defaults.
 
 ## Game modes
 
@@ -255,7 +258,7 @@ or in the menus:
 
 | Problem | Remedy |
 |---|---|
-| "POD data directory not found" | Put the program beside `DATA`, or use `--data` / `OPEN_POD_DATA_DIR`. `DATA` must contain `BINARY/`. |
+| "POD data directory not found" | Choose the game's folder in the dialog, put the program beside `DATA`, or use `--data` / `OPEN_POD_DATA_DIR`. `DATA` must contain `BINARY/`. |
 | Linux: the AppImage does not start | Install FUSE 2 (`libfuse2`), or run `./open-pod-x86_64.AppImage --appimage-extract-and-run`. Older than glibc 2.35: not supported. |
 | No race music | `Track02.mp3` or `Track02.wav` must be in the folder holding `DATA`. Without it, the music volume is hidden in the options. |
 | Texts in English though another language is wanted | A GOG copy has only its own language's texts. Others fall back to English. |
@@ -278,7 +281,7 @@ or in the menus:
 
 ### Requirements
 
-* Rust ≥ 1.91 (edition 2024)
+* Rust ≥ 1.92 (edition 2024)
 * CMake, a C compiler, clang/libclang and the X11/Wayland development headers. `raylib-sys`
   builds raylib from source.
 * The FFmpeg 9 development libraries (`libavcodec`, `libavformat`, `libswscale`,

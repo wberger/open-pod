@@ -3,6 +3,7 @@
 //! `Ubi.ini`'s `[POD2_0]`, which sits beside the program.
 //!
 //! ```toml
+//! data = "/games/POD/DATA"  # chosen when it wasn't found
 //! language = "english"
 //! track = "BELTANE"
 //! camera = "chase_far"
@@ -35,6 +36,8 @@
 //!
 //! A value left out keeps the one the file is read over.
 
+use std::path::PathBuf;
+
 use open_pod_data::Language;
 use open_pod_physics::{CameraMode, DamageMode, Difficulty};
 use serde::{Deserialize, Serialize};
@@ -57,6 +60,7 @@ pub struct SettingsError(#[from] toml::de::Error);
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
+    data: Option<String>,
     language: Option<LanguageFile>,
     track: Option<String>,
     car: Option<String>,
@@ -191,11 +195,29 @@ enum DolbyFile {
     On,
 }
 
+/// Only the data folder, read before the game data is: the rest may not parse yet.
+#[derive(Deserialize)]
+struct DataOnly {
+    data: Option<String>,
+}
+
+/// The `DATA` folder a settings file keeps; `None` without one, or if the file is broken.
+pub fn data_dir_in_settings(text: &str) -> Option<PathBuf> {
+    toml::from_str::<DataOnly>(text)
+        .ok()?
+        .data
+        .map(PathBuf::from)
+}
+
 impl Settings {
     /// The settings with the file's values over them; out-of-range numbers are clamped and the
     /// damage fitted to the difficulty, as the options menu would leave them.
     pub fn with_toml(mut self, text: &str) -> Result<Self, SettingsError> {
         let file: File = toml::from_str(text)?;
+
+        if let Some(data) = file.data {
+            self.data = Some(data.into());
+        }
 
         if let Some(language) = file.language {
             self.language = language.into();
@@ -256,11 +278,16 @@ impl Settings {
         Ok(self)
     }
 
-    /// The file: every value.
+    /// The file: every value; a data folder whose path is not UTF-8 is left out.
     #[must_use]
     pub fn to_toml(&self) -> String {
         let [player1, player2] = &self.players;
         let file = File {
+            data: self
+                .data
+                .as_deref()
+                .and_then(|path| path.to_str())
+                .map(str::to_owned),
             language: Some(self.language.into()),
             track: self.track.clone(),
             car: self.car.clone(),
@@ -413,6 +440,7 @@ mod tests {
             graphics: GraphicsSettings::default(),
             mirrors: MirrorUnlocks::NONE,
             lan_port: 1616,
+            data: None,
         }
     }
 
@@ -449,11 +477,23 @@ mod tests {
                 .with(Difficulty::Easy)
                 .with(Difficulty::Hard),
             lan_port: 2000,
+            data: Some(PathBuf::from("/games/POD/DATA")),
         };
 
         let read = defaults().with_toml(&settings.to_toml()).unwrap();
 
         assert_eq!(read, settings);
+    }
+
+    /// The data folder is read on its own, before the rest can be; a broken file keeps none.
+    #[test]
+    fn the_data_folder_is_read_alone() {
+        let mut settings = defaults();
+        settings.data = Some(PathBuf::from("/games/POD/DATA"));
+        assert_eq!(data_dir_in_settings(&settings.to_toml()), settings.data);
+
+        assert_eq!(data_dir_in_settings(&defaults().to_toml()), None);
+        assert_eq!(data_dir_in_settings("data = 3"), None);
     }
 
     #[test]

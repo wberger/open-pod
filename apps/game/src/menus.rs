@@ -1020,6 +1020,7 @@ pub(crate) fn settings<S: AssetSource>(
         graphics: open_pod_menu::GraphicsSettings::for_monitor(crate::display::monitor()),
         mirrors: open_pod_menu::MirrorUnlocks::NONE,
         lan_port: open_pod_net::DISCOVERY_PORT,
+        data: None,
     };
 
     // The language first: the default names are in it.

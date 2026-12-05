@@ -56,7 +56,8 @@ const SETUPS_EXTENSION: &str = "prb";
 /// The players' controls, in the save folder.
 const CONTROLS: &str = "controls.toml";
 /// The options, in the save folder: the original's `Ubi.ini` keys.
-const SETTINGS: &str = "settings.toml";
+/// The options file in the save folder.
+pub const SETTINGS_FILE: &str = "settings.toml";
 /// The saved championships, `POD<slot>.<type>`.
 const CHAMPIONSHIP_DIR: &str = "ChShip";
 /// The films and their stills.
@@ -487,12 +488,12 @@ impl<S: AssetSource> GameData<S> {
 
     /// The options file, `settings.toml`, as text; `None` without it.
     pub fn load_settings(&self) -> Result<Option<String>, DataError> {
-        self.load_text(SETTINGS)
+        self.load_text(SETTINGS_FILE)
     }
 
     /// Saves the options file.
     pub fn save_settings(&self, text: &str) -> Result<(), DataError> {
-        self.save_text(SETTINGS, text)
+        self.save_text(SETTINGS_FILE, text)
     }
 
     /// A file's place in the save folder; `None` without one.
@@ -829,7 +830,7 @@ mod tests {
         assert_eq!(data.load_settings().unwrap(), None);
         data.save_settings("opponents = 3\n").unwrap();
         assert_eq!(
-            std::fs::read_to_string(root.join(SETTINGS)).unwrap(),
+            std::fs::read_to_string(root.join(SETTINGS_FILE)).unwrap(),
             "opponents = 3\n"
         );
         assert_eq!(

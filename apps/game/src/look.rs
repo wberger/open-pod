@@ -53,21 +53,42 @@ pub(crate) fn load_track<S: AssetSource>(
     })
 }
 
-/// A car of [`variant`]'s list, loaded in the style.
+/// A car of [`variant`]'s list, loaded in the style, its shadow faces all flat
+/// (`CarModels::flatten_shadows`).
 pub(crate) fn load_car<S: AssetSource>(
     data: &GameData<S>,
     style: Style,
     entry: &CarEntry,
 ) -> Result<Car> {
-    Ok(match style {
+    let mut car = match style {
         Style::Optimized => data.load_car_optimized(&entry.id)?,
         Style::Software | Style::Voodoo => data.load_car(entry)?,
-    })
+    };
+    car.models.flatten_shadows();
+    Ok(car)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixtures::game_data;
+    use open_pod_formats::common::Shading;
+
+    /// JAERO's shadow faces, and one of BAKAR's, are Gouraud: drawn solid where every other
+    /// car's stipple. The game draws them all flat.
+    #[test]
+    fn every_shadow_face_is_flat() {
+        let Some(data) = game_data() else { return };
+        for style in [Style::Software, Style::Voodoo] {
+            for entry in data.cars(variant(style)).unwrap() {
+                let car = load_car(&data, style, &entry).unwrap();
+                let faces = car.models.shadows.iter().flat_map(|mesh| &mesh.faces);
+                for face in faces {
+                    assert_eq!(face.shading, Shading::Flat, "{style:?} {}", entry.id);
+                }
+            }
+        }
+    }
 
     /// Software is PODMMX's throughout; 3dfx and Optimized Glide's with the extended sky.
     #[test]

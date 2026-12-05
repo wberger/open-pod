@@ -29,6 +29,7 @@ open-pod-physics.workspace = true
 open-pod-render.workspace = true
 open-pod-video.workspace = true
 raylib.workspace = true
+rfd.workspace = true
 serde.workspace = true
 
 [lints]

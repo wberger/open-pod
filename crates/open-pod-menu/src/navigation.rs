@@ -177,6 +177,7 @@ pub(crate) mod tests {
                 .with(Difficulty::Normal)
                 .with(Difficulty::Hard),
             lan_port: 1616,
+            data: None,
         };
         let start = Start { track: 0, car: 0 };
         Some(FrontEnd::new(

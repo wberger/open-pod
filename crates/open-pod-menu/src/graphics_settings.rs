@@ -186,9 +186,9 @@ impl AssetGroups {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CarView {
     /// The car's picture.
-    #[default]
     Portrait,
     /// Its model, turning.
+    #[default]
     Model,
 }
 

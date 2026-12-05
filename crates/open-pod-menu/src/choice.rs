@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! What the front end offers and what it hands to the race.
 
+use std::path::PathBuf;
+
 use open_pod_data::Language;
 use open_pod_formats::car::CarSettings;
 use open_pod_formats::setup_slots::SetupSlots;
@@ -98,6 +100,8 @@ pub struct Settings {
     pub mirrors: MirrorUnlocks,
     /// Where LAN sessions are found; a host takes the next port (menu 53's socket box).
     pub lan_port: u16,
+    /// The game's `DATA` folder, chosen when it wasn't found.
+    pub data: Option<PathBuf>,
 }
 
 /// The difficulties whose mirrored tracks are open.

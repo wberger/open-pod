@@ -16,7 +16,7 @@ pub(crate) struct Cli {
     #[arg(
         long,
         value_name = "DIR",
-        help = "The game's DATA directory [default: $OPEN_POD_DATA_DIR, else DATA beside the program or in the current directory]"
+        help = "The game's DATA directory [default: $OPEN_POD_DATA_DIR, else DATA beside the program or in the current directory, else the folder chosen before, else asked for]"
     )]
     pub(crate) data: Option<PathBuf>,
 

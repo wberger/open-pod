@@ -763,7 +763,7 @@ mod tests {
             ..crate::MenuInput::default()
         });
         assert_eq!(fe.menu_id(), OPTIONS);
-        assert_eq!(fe.settings().graphics.cars, CarView::Portrait);
+        assert_eq!(fe.settings().graphics.cars, CarView::default());
     }
 
     /// Without the BL3 group only 3dfx is left: the style is fitted and cannot change.

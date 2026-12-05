@@ -134,6 +134,7 @@ fn front_end_with(sound: SoundSettings) -> Option<(FrontEnd, MenuFile)> {
         graphics: open_pod_menu::GraphicsSettings::default(),
         mirrors: all_mirrors(),
         lan_port: DEFAULT_LAN_PORT,
+        data: None,
     };
     let texts = result_texts(&dictionary);
     let start = Start { track: 0, car: 0 };

@@ -11,6 +11,7 @@ mod clipboard;
 mod correction;
 mod countdown;
 mod cross_fade;
+mod data_picker;
 mod display;
 #[cfg(test)]
 mod fixtures;
@@ -42,10 +43,13 @@ mod session;
 mod speakers;
 mod track_audio;
 
+use std::path::{Path, PathBuf};
+
 use anyhow::{Context, Result};
 use clap::Parser;
 use open_pod_data::{
-    DirSource, GameData, Language, SAVE_DIR_ENV, TrackDirection, locate_data_dir, locate_save_dir,
+    DirSource, GameData, Language, SAVE_DIR_ENV, SETTINGS_FILE, TrackDirection, data_dir_of,
+    locate_data_dir, locate_save_dir,
 };
 use open_pod_formats::car::CarSettings;
 use open_pod_menu::CarFinish;
@@ -257,15 +261,49 @@ enum RaceEnd {
     Closed,
 }
 
+/// Why the game can't start without its data.
+const NO_DATA: &str = "POD data directory not found: choose the game's folder, put the game beside DATA, pass --data or set OPEN_POD_DATA_DIR";
+
+/// Where the game's `DATA` came from.
+enum DataDir {
+    /// `--data`, the variable, beside the program, or kept in `settings.toml`.
+    Found(PathBuf),
+    /// Asked for: to be kept in `settings.toml`.
+    Chosen(PathBuf),
+}
+
+/// The game's `DATA`: `--data`, else found, else kept in the settings, else asked for.
+fn data_dir(cli: &Cli, saves: Option<&Path>) -> Result<DataDir> {
+    if let Some(data) = locate_data_dir(cli.data.as_deref()) {
+        return Ok(DataDir::Found(data));
+    }
+    if cli.data.is_some() {
+        anyhow::bail!(NO_DATA);
+    }
+
+    let kept = saves
+        .and_then(|saves| std::fs::read_to_string(saves.join(SETTINGS_FILE)).ok())
+        .and_then(|text| open_pod_menu::data_dir_in_settings(&text))
+        .and_then(|path| data_dir_of(&path));
+    if let Some(data) = kept {
+        return Ok(DataDir::Found(data));
+    }
+
+    let data = data_picker::pick_data_dir().context(NO_DATA)?;
+    Ok(DataDir::Chosen(data))
+}
+
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
 
-    let root = locate_data_dir(cli.data.as_deref()).context(
-        "POD data directory not found: put the game beside DATA, pass --data or set OPEN_POD_DATA_DIR",
-    )?;
+    let saves = locate_save_dir(cli.save_dir.as_deref());
+    let data_dir = data_dir(&cli, saves.as_deref())?;
+    let root = match &data_dir {
+        DataDir::Found(path) | DataDir::Chosen(path) => path.clone(),
+    };
     let mut data = GameData::new(DirSource::new(root));
-    match locate_save_dir(cli.save_dir.as_deref()) {
+    match saves {
         Some(saves) => {
             log::info!("saving to {}", saves.display());
             data = data.with_saves(DirSource::new(saves));
@@ -302,7 +340,10 @@ fn main() -> Result<()> {
         pads: &mut pads,
         cheats: RaceCheats::default(),
     };
-    let settings = menus::settings(&data, &cli, &speakers)?;
+    let mut settings = menus::settings(&data, &cli, &speakers)?;
+    if let DataDir::Chosen(path) = data_dir {
+        settings.data = Some(path);
+    }
     menus::save_settings(&data, &settings);
     let mut display = display::Display::new(&cli, open_pod_menu::Resolution::new(WIDTH, HEIGHT));
     display.apply(&mut rl, &settings.graphics);

@@ -64,6 +64,14 @@ fn data_dir_in(folder: &Path) -> Option<PathBuf> {
         })
 }
 
+/// The game's `DATA` directory from a folder the player chose: the game's folder or `DATA` itself.
+pub fn data_dir_of(folder: &Path) -> Option<PathBuf> {
+    if looks_like_data_dir(folder) {
+        return Some(folder.to_path_buf());
+    }
+    data_dir_in(folder)
+}
+
 /// Environment variable that points at the folder the game saves to.
 pub const SAVE_DIR_ENV: &str = "OPEN_POD_SAVE_DIR";
 
@@ -150,6 +158,18 @@ mod tests {
             Some(PathBuf::from("/tmp/.mount_pod/usr/bin"))
         );
         assert_eq!(program_dir_of(None, None), None);
+    }
+
+    /// The player may choose the game's folder or `DATA` itself.
+    #[test]
+    fn a_chosen_folder_leads_to_the_data() {
+        let root = env::temp_dir().join(format!("pod-chosen-test-{}", std::process::id()));
+        let data = root.join("DATA");
+        std::fs::create_dir_all(data.join(BINARY_DIR)).unwrap();
+        assert_eq!(data_dir_of(&root), Some(data.clone()));
+        assert_eq!(data_dir_of(&data), Some(data.clone()));
+        assert_eq!(data_dir_of(&data.join(BINARY_DIR)), None);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

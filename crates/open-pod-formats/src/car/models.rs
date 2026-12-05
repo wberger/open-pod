@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use open_pod_pbdf::Reader;
 
-use crate::common::{Decor, Mesh, MeshFlags, Prism, TextureChapter};
+use crate::common::{Decor, Mesh, MeshFlags, Prism, Shading, TextureChapter};
 use crate::{Parse, ParseContext, Result};
 
 /// Chassis pieces in file order within one damage state.
@@ -87,6 +87,16 @@ impl CarModels {
     /// The chassis piece for a damage state.
     pub fn chassis_piece(&self, state: DamageState, piece: ChassisPiece) -> &ModelPart {
         &self.chassis[state as usize][piece as usize]
+    }
+
+    /// Makes every shadow face flat, correcting the data: JAERO's shadow faces and one of
+    /// BAKAR's are Gouraud, apparently by mistake, so PODMMX draws them solid black where every
+    /// other car's are stippled.
+    pub fn flatten_shadows(&mut self) {
+        let faces = self.shadows.iter_mut().flat_map(|mesh| &mut mesh.faces);
+        for face in faces {
+            face.shading = Shading::Flat;
+        }
     }
 }
 
