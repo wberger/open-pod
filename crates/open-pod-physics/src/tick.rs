@@ -5,9 +5,18 @@ use crate::car::{CHASSIS, Car, FaceRef, PARTS, WHEELS};
 use crate::gearbox::{Driver, REVERSE};
 use crate::graph::Graph;
 use crate::input::{AnalogControls, Axis, Input};
-use crate::script::WrongWayCheck;
 use crate::skid::Rolling;
 use crate::world::{CollisionWorld, FaceShape};
+
+/// Whether the wrong-way detection runs for a car.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WrongWayCheck {
+    /// Counting checks driven the wrong way.
+    #[default]
+    On,
+    /// Not counting: `Wrong-Way OFF` until a `Wrong-Way ON`.
+    Off,
+}
 
 /// Most ticks a part stays counted on the ground or in the air.
 const AGE_LIMIT: i32 = 16;
@@ -224,6 +233,19 @@ impl Car {
             self.update_graph_position(world);
         }
         self.drift_smoke();
+    }
+
+    /// `Wrong-Way ON/OFF`: the count starts over; switched on, the car is found on the graph
+    /// again.
+    pub(crate) fn switch_wrong_way(&mut self, check: WrongWayCheck, graph: Option<&Graph>) {
+        self.wrong_way_check = check;
+        self.wrong_way = 0;
+        if check == WrongWayCheck::On
+            && let (Some(graph), Some(from)) = (graph, self.graph_position)
+        {
+            self.graph_position = Some(graph.relocate(self.pos, from));
+            self.graph_checked_at = self.pos;
+        }
     }
 
     /// Keeps up with the track graph, and counts the checks driven the wrong way. The move since

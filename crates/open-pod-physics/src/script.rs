@@ -21,10 +21,11 @@
 use open_pod_formats::track::{EventParameters, Track, TrackEvent};
 use open_pod_math::{Fixed, FixedVec3, Rand};
 
-use crate::beacons::{BeaconCrossing, CrossingDirection, TunnelEvent};
+use crate::beacons::{BeaconCrossing, Chains, TunnelEvent};
 use crate::camera_script::CameraEvent;
 use crate::car::Car;
 use crate::graph::Graph;
+use crate::tick::WrongWayCheck;
 
 /// Steps a run may take, macros included: a chain longer than this loops.
 const LONGEST_RUN: usize = 4096;
@@ -34,11 +35,8 @@ const PERCENT: u32 = 100;
 const RAND_SEED: u32 = 1;
 /// The files cut the type names to this many characters.
 const NAME_LENGTH: usize = 14;
-/// An animation event's parameters: `{int32 enabled, index, sector; char name[32]}`.
-const TARGET_NAME: usize = 12;
-const TARGET_SIZE: usize = 0x2C;
-/// `Deplace Anim`'s parameters: `{int32 dx, dy, calls}`.
-const SHUTTLE_SIZE: usize = 12;
+/// An animation event's sector for the global list.
+const GLOBAL_SECTOR: i32 = -1;
 /// The phase run when the race starts.
 pub const START_PHASE: &str = "Depart";
 
@@ -67,7 +65,7 @@ mod name {
 
 /// The event types without parameters, by the names the game registers them with. The others
 /// either do nothing or are read with their parameters ([`name`]).
-const PLAIN: [(&str, Event); 27] = [
+const PLAIN: &[(&str, Event)] = &[
     ("DEBUT-COND", Event::Open),
     ("...Sinon...", Event::Else),
     ("FIN-COND", Event::Close),
@@ -93,7 +91,7 @@ const PLAIN: [(&str, Event); 27] = [
     ("Troncon", Event::Driver(DriverEvent::Section)),
     ("Contrainte", Event::Driver(DriverEvent::Constraint)),
     ("Decision PIT", Event::Driver(DriverEvent::PitDecision)),
-    ("Pistes cachees", Event::Effect(Action::RevealShortcuts)),
+    ("Pistes cachees", Event::RevealShortcuts),
     (
         "Fin Dep L",
         Event::Effect(Action::HandOver(Controller::Human)),
@@ -193,16 +191,6 @@ pub enum DriverEvent {
     PitDecision,
 }
 
-/// Whether the wrong-way detection runs for a car.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum WrongWayCheck {
-    /// Counting checks driven the wrong way.
-    #[default]
-    On,
-    /// Not counting: `Wrong-Way OFF` until a `Wrong-Way ON`.
-    Off,
-}
-
 /// Who drives a human's car.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Controller {
@@ -233,15 +221,10 @@ pub enum TrackSound {
     AllCarsEffect(u16),
 }
 
-/// An animation placement named by an event: list 0 is the global one, `1 + s` sector `s`'s, as
-/// [`open_pod_formats::track::Animations::placements`].
+/// An animation placement named by an event, by its number
+/// ([`open_pod_formats::track::Animations::numbered`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AnimationTarget {
-    /// The list.
-    pub list: usize,
-    /// The placement in the list.
-    pub index: usize,
-}
+pub struct AnimationTarget(pub usize);
 
 /// What an event does to an animation. Without a target, it is the animation that ran the event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -271,8 +254,6 @@ pub enum Action {
     Timing(Timing),
     /// A computer driver's event.
     Driver(DriverEvent, EventRef),
-    /// `Pistes cachees`: the hidden shortcuts open.
-    RevealShortcuts,
     /// The chase camera's ceiling.
     Camera(CameraEvent),
     /// The tunnel echo.
@@ -356,6 +337,8 @@ enum Event {
     If(Condition),
     Macro(MacroEvent),
     Driver(DriverEvent),
+    /// `Pistes cachees`: the hidden shortcuts open, for every driver at once.
+    RevealShortcuts,
     /// `Deplace Anim`: back by `step` for half the calls, forth for the other half.
     Shuttle {
         step: FixedVec3,
@@ -377,21 +360,30 @@ struct Node {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Script {
     lists: [Vec<Node>; LISTS],
-    /// Per beacon of the forward direction, its forward and backward chain.
-    beacons: Vec<[Option<usize>; 2]>,
+    /// Per beacon of the forward direction, its chains.
+    beacons: Vec<Chains>,
     phases: Vec<(String, Option<usize>)>,
     /// Per macro, its own chain.
     macros: Vec<Option<usize>>,
 }
 
 /// What the scripts change as they run: the macros' chains, the conditions' draws, the
-/// animations' shuttle.
+/// animations' shuttle, the hidden shortcuts. Part of the race's state: a rollback restores it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScriptState {
     macros: Vec<Option<usize>>,
     rand: Rand,
     /// `Deplace Anim`'s count of calls: one for all.
     shuttle: i32,
+    /// `Pistes cachees` run so far.
+    shortcut_reveals: u32,
+}
+
+impl Default for ScriptState {
+    /// Of a track without chains.
+    fn default() -> Self {
+        Self::new(&Script::default())
+    }
 }
 
 impl ScriptState {
@@ -402,7 +394,15 @@ impl ScriptState {
             macros: script.macros.clone(),
             rand: Rand::seeded(RAND_SEED),
             shuttle: 0,
+            shortcut_reveals: 0,
         }
+    }
+
+    /// How often the hidden shortcuts were revealed: what the drivers' line choice reads
+    /// ([`crate::AiTrack`]).
+    #[must_use]
+    pub fn shortcut_reveals(&self) -> u32 {
+        self.shortcut_reveals
     }
 
     /// `Deplace Anim`'s move of this call.
@@ -444,9 +444,7 @@ impl Script {
         let (beacons, beacon_events) = direction.beacons.as_ref().map_or_else(
             || (Vec::new(), Vec::new()),
             |file| {
-                let heads = (file.beacons.iter())
-                    .map(|b| [b.event_forward, b.event_backward])
-                    .collect();
+                let heads = file.beacons.iter().map(Chains::of_beacon).collect();
                 (heads, decode(&file.events))
             },
         );
@@ -483,19 +481,8 @@ impl Script {
         racer: Racer,
         state: &mut ScriptState,
     ) -> Vec<Action> {
-        let first = self
-            .beacons
-            .get(crossing.beacon)
-            .and_then(|heads| heads[crossing.direction as usize]);
+        let first = self.beacon_chains(crossing.beacon).of(crossing.direction);
         self.run(EventList::Beacons, first, Some(racer), state)
-    }
-
-    /// Whether crossing a beacon this way runs a chain.
-    #[must_use]
-    pub fn has_chain(&self, beacon: usize, direction: CrossingDirection) -> bool {
-        self.beacons
-            .get(beacon)
-            .is_some_and(|heads| heads[direction as usize].is_some())
     }
 
     /// A phase's chain, for the first racer.
@@ -533,9 +520,9 @@ impl Script {
         None
     }
 
-    /// A beacon's forward and backward chain.
+    /// A beacon's chains.
     #[must_use]
-    pub fn beacon_chains(&self, beacon: usize) -> [Option<usize>; 2] {
+    pub fn beacon_chains(&self, beacon: usize) -> Chains {
         self.beacons.get(beacon).copied().unwrap_or_default()
     }
 
@@ -587,33 +574,11 @@ impl Scripting<'_> {
                 match action {
                     Action::Tunnel(TunnelEvent::Enter) => car.in_tunnel = true,
                     Action::Tunnel(TunnelEvent::Leave) => car.in_tunnel = false,
-                    Action::WrongWay(check) => car.check_wrong_way(check, graph),
+                    Action::WrongWay(check) => car.switch_wrong_way(check, graph),
                     _ => {}
                 }
                 car.effects.push(Effect { crossing, action });
             }
-        }
-    }
-}
-
-impl Car {
-    /// Forgets the crossings and their effects: a new tick's begin.
-    pub fn clear_crossings(&mut self) {
-        self.crossings.clear();
-        self.effects.clear();
-        self.scripted = 0;
-    }
-
-    /// `Wrong-Way ON/OFF`: the count starts over; switched on, the car is found on the graph
-    /// again.
-    fn check_wrong_way(&mut self, check: WrongWayCheck, graph: Option<&Graph>) {
-        self.wrong_way_check = check;
-        self.wrong_way = 0;
-        if check == WrongWayCheck::On
-            && let (Some(graph), Some(from)) = (graph, self.graph_position)
-        {
-            self.graph_position = Some(graph.relocate(self.pos, from));
-            self.graph_checked_at = self.pos;
         }
     }
 }
@@ -652,6 +617,10 @@ impl Run<'_> {
                 }
                 Event::Macro(event) => {
                     self.macro_event(event);
+                    node.next
+                }
+                Event::RevealShortcuts => {
+                    self.state.shortcut_reveals += 1;
                     node.next
                 }
                 Event::Driver(event) => {
@@ -885,11 +854,11 @@ fn with_parameters(
 
 /// `Deplace Anim`'s step, in whole units, and its count of calls.
 fn shuttle(parameters: &EventParameters, param: i32) -> Option<Event> {
-    let bytes = parameters.get(param).filter(|b| b.len() >= SHUTTLE_SIZE)?;
-    let at = |k: usize| i32::from_le_bytes(bytes[k * 4..k * 4 + 4].try_into().unwrap_or_default());
+    let record = parameters.shuttle(param)?;
+    let (dx, dy) = (Fixed::from_int(record.dx), Fixed::from_int(record.dy));
     Some(Event::Shuttle {
-        step: FixedVec3::new(Fixed::from_int(at(0)), Fixed::from_int(at(1)), Fixed::ZERO),
-        calls: at(2),
+        step: FixedVec3::new(dx, dy, Fixed::ZERO),
+        calls: record.calls,
     })
 }
 
@@ -897,26 +866,26 @@ fn shuttle(parameters: &EventParameters, param: i32) -> Option<Event> {
 /// name, in a list that has it. The index counts from 1 in the list's order.
 fn target(track: &Track, parameters: &EventParameters, param: i32) -> Option<AnimationTarget> {
     let animations = track.animations.as_ref()?;
-    let bytes = parameters.get(param).filter(|b| b.len() >= TARGET_SIZE)?;
-    let at = |k: usize| i32::from_le_bytes(bytes[k * 4..k * 4 + 4].try_into().unwrap_or_default());
-    let name = &bytes[TARGET_NAME..TARGET_SIZE];
-    let name = &name[..name.iter().position(|&b| b == 0).unwrap_or(name.len())];
-    let (enabled, index, sector) = (at(0), at(1), at(2));
-    if enabled == 0 || name != animations.name.as_bytes() {
+    let record = parameters.animation_target(param)?;
+    if !record.enabled || record.file != animations.name {
         return None;
     }
-    let list = if sector == -1 {
+    // List 0 is the global one, `1 + s` sector `s`'s.
+    let list = if record.sector == GLOBAL_SECTOR {
         0
     } else {
-        usize::try_from(sector).ok()? + 1
+        usize::try_from(record.sector).ok()? + 1
     };
-    let index = usize::try_from(index).ok()?.checked_sub(1)?;
-    (index < animations.placements.get(list)?.len()).then_some(AnimationTarget { list, index })
+    let index = usize::try_from(record.index).ok()?.checked_sub(1)?;
+    animations
+        .placement_number(list, index)
+        .map(AnimationTarget)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::beacons::CrossingDirection;
 
     const HUMAN: Racer = Racer {
         kind: RacerKind::Human,
@@ -928,6 +897,7 @@ mod tests {
     };
     const LINE: Action = Action::Timing(Timing::LapLine);
     const CHECK: Action = Action::Timing(Timing::Checkpoint);
+    const FREE: Action = Action::Camera(CameraEvent::Free);
 
     /// One chain from beacon 0's forward head, its events in order.
     fn script(events: &[Event]) -> Script {
@@ -945,7 +915,10 @@ mod tests {
             .collect();
         Script {
             lists: [nodes, Vec::new(), Vec::new(), macro_events],
-            beacons: vec![[Some(0), None]],
+            beacons: vec![Chains {
+                forward: Some(0),
+                backward: None,
+            }],
             phases: Vec::new(),
             macros,
         }
@@ -980,10 +953,10 @@ mod tests {
             Event::Else,
             Event::Effect(LINE),
             Event::Close,
-            Event::Effect(Action::RevealShortcuts),
+            Event::Effect(FREE),
         ];
-        assert_eq!(run(&events, HUMAN), [CHECK, Action::RevealShortcuts]);
-        assert_eq!(run(&events, COMPUTER), [LINE, Action::RevealShortcuts]);
+        assert_eq!(run(&events, HUMAN), [CHECK, FREE]);
+        assert_eq!(run(&events, COMPUTER), [LINE, FREE]);
     }
 
     /// The shapes the game runs off the chain with: a true branch with an else, a false one without.
@@ -998,10 +971,10 @@ mod tests {
             Event::Close,
             Event::Effect(LINE),
             Event::Close,
-            Event::Effect(Action::RevealShortcuts),
+            Event::Effect(FREE),
         ];
-        assert_eq!(run(&events, HUMAN), [Action::RevealShortcuts]);
-        assert_eq!(run(&events, COMPUTER), [LINE, Action::RevealShortcuts]);
+        assert_eq!(run(&events, HUMAN), [FREE]);
+        assert_eq!(run(&events, COMPUTER), [LINE, FREE]);
     }
 
     #[test]
@@ -1062,18 +1035,15 @@ mod tests {
         let script = chained(
             &[
                 Event::Macro(MacroEvent::Run(0)),
-                Event::Effect(Action::RevealShortcuts),
+                Event::Effect(FREE),
                 Event::Macro(MacroEvent::Disable(0)),
             ],
             macro_events,
             vec![Some(0)],
         );
         let mut state = ScriptState::new(&script);
-        assert_eq!(
-            cross(&script, HUMAN, &mut state),
-            [CHECK, Action::RevealShortcuts]
-        );
-        assert_eq!(cross(&script, HUMAN, &mut state), [Action::RevealShortcuts]);
+        assert_eq!(cross(&script, HUMAN, &mut state), [CHECK, FREE]);
+        assert_eq!(cross(&script, HUMAN, &mut state), [FREE]);
     }
 
     #[test]
@@ -1112,11 +1082,28 @@ mod tests {
         let _ = cross(&script, HUMAN, &mut state);
     }
 
+    /// A reveal counts in the state, once per run of its event: only on the branch taken.
+    #[test]
+    fn reveals_count_in_the_state() {
+        let script = script(&[
+            Event::RevealShortcuts,
+            Event::If(Condition::Computer),
+            Event::Open,
+            Event::RevealShortcuts,
+            Event::Close,
+        ]);
+        let mut state = ScriptState::new(&script);
+        assert_eq!(cross(&script, HUMAN, &mut state), []);
+        assert_eq!(state.shortcut_reveals(), 1);
+        assert_eq!(cross(&script, COMPUTER, &mut state), []);
+        assert_eq!(state.shortcut_reveals(), 3);
+    }
+
     /// Four calls: back, back, forth, forth; the fifth only starts the count again.
     #[test]
     fn the_shuttle_goes_back_and_forth() {
         let step = FixedVec3::new(Fixed::ONE, Fixed::ZERO, Fixed::ZERO);
-        let mut state = ScriptState::new(&Script::default());
+        let mut state = ScriptState::default();
         let moves: Vec<_> = (0..6).map(|_| state.shuttle(step, 4)).collect();
         let back = FixedVec3::ZERO - step;
         assert_eq!(moves, [back, back, step, step, FixedVec3::ZERO, back]);

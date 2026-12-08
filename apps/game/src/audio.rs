@@ -62,14 +62,8 @@ impl RaceAudio {
 
     /// A tick's sounds of the humans' cars and the rivals', each heard from the nearest view's
     /// camera (`views`: its car and camera). The engines and the sounds of the race's start phase
-    /// (`start`) start up with the first tick.
-    pub(crate) fn update(
-        &mut self,
-        humans: &[Car],
-        views: &[(&Car, &Camera)],
-        rivals: &[Car],
-        start: &[TrackSound],
-    ) {
+    /// start up with the first tick.
+    pub(crate) fn update(&mut self, humans: &[Car], views: &[(&Car, &Camera)], rivals: &[Car]) {
         let listeners: Vec<Listener> = (views.iter())
             .map(|&(car, camera)| listener(car, camera))
             .collect();
@@ -83,7 +77,7 @@ impl RaceAudio {
             for (from, car) in Self::cars(humans, rivals) {
                 self.director.start_engine(from, source(car), listeners);
             }
-            for &sound in start {
+            for sound in self.track.start.clone() {
                 self.script(sound, None, humans, listeners);
             }
         }
@@ -99,11 +93,11 @@ impl RaceAudio {
             }
             for effect in &car.effects {
                 if let Action::Sound(sound) = effect.action {
-                    let crossed = Crossed {
+                    let origin = Origin {
                         human,
                         beacon: effect.crossing.beacon,
                     };
-                    self.script(sound, Some(crossed), humans, listeners);
+                    self.script(sound, Some(origin), humans, listeners);
                 }
             }
         }
@@ -177,11 +171,11 @@ impl RaceAudio {
     fn script(
         &mut self,
         sound: TrackSound,
-        crossed: Option<Crossed>,
+        origin: Option<Origin>,
         humans: &[Car],
         listeners: &[Listener],
     ) {
-        let human = crossed.map_or(0, |c| c.human);
+        let human = origin.map_or(0, |o| o.human);
         let on_car = |k: usize| {
             (
                 SourceId::Car(k),
@@ -198,7 +192,7 @@ impl RaceAudio {
             }
             TrackSound::StopSpeaker(index) => self.director.stop_source(SourceId::Speaker(index)),
             TrackSound::AtBeacon(event) => {
-                self.beacon = self.track.beacon(crossed.map_or(0, |c| c.beacon));
+                self.beacon = self.track.beacon(origin.map_or(0, |o| o.beacon));
                 let place = Source {
                     position: self.beacon,
                     ..Source::default()
@@ -207,8 +201,7 @@ impl RaceAudio {
                     .play(event, SourceId::Beacon, place, listeners);
             }
             TrackSound::Static(event) => {
-                let screen = [Listener::default()];
-                (self.director).play(event, SourceId::Static, Source::default(), &screen);
+                (self.director).play(event, SourceId::Static, Source::default(), listeners);
             }
             TrackSound::StopBeacon => self.director.stop_source(SourceId::Beacon),
             TrackSound::StopStatic => self.director.stop_source(SourceId::Static),
@@ -245,9 +238,9 @@ impl RaceAudio {
     }
 }
 
-/// The human whose crossing ran a sound event, and the beacon.
+/// Where a sound event came from: the human whose crossing ran it, and the beacon.
 #[derive(Clone, Copy)]
-struct Crossed {
+struct Origin {
     human: usize,
     beacon: usize,
 }
@@ -362,7 +355,8 @@ mod tests {
         session.set_script(&track);
         let fixed = data.load_sound_bank(open_pod_data::FIXED_SOUNDS).ok()?;
         let track_bank = data.load_sound_bank("BELTANE").ok()?;
-        let mut audio = RaceAudio::new(&fixed, Some(&track_bank), sounds, TrackSounds::new(&track));
+        let places = TrackSounds::new(&track, session.start_sounds());
+        let mut audio = RaceAudio::new(&fixed, Some(&track_bank), sounds, places);
         for (human, slot) in humans.zip(&track.forward.grid[1..]) {
             let (car, sounds) = human?;
             session.add_human(car, slot.position, slot.forward);

@@ -11,6 +11,11 @@ use crate::common::SoundId;
 
 /// Size of one `{int32 type, param, next}` event record.
 const EVENT_SIZE: usize = 12;
+/// Bytes of an `int32` field in a parameter record.
+const INT_SIZE: usize = 4;
+/// Where the animation file's name starts in an animation event's record, and its room.
+const TARGET_FILE: usize = 12;
+const TARGET_FILE_SIZE: usize = 32;
 /// `{int32 exist; vec3 pos; mat33 rot; u16 soundId; u16 pad}` (`.hp`).
 const SPEAKER_ROTATION: usize = 36;
 
@@ -66,9 +71,66 @@ impl EventParameters {
     /// The first 32 bits of a record.
     #[must_use]
     pub fn int(&self, index: i32) -> Option<i32> {
-        let bytes = self.get(index)?;
-        Some(i32::from_le_bytes(bytes.get(..4)?.try_into().ok()?))
+        self.ints::<1>(index).map(|[value]| value)
     }
+
+    /// `Deplace Anim`'s record.
+    #[must_use]
+    pub fn shuttle(&self, index: i32) -> Option<ShuttleParameters> {
+        let [dx, dy, calls] = self.ints(index)?;
+        Some(ShuttleParameters { dx, dy, calls })
+    }
+
+    /// The record of `Lance Anim`, `Fige Anim` and `Arret Anim`.
+    #[must_use]
+    pub fn animation_target(&self, index: i32) -> Option<AnimationTargetParameters> {
+        let [enabled, index_in_list, sector] = self.ints(index)?;
+        let file = self
+            .get(index)?
+            .get(TARGET_FILE..TARGET_FILE + TARGET_FILE_SIZE)?;
+        Some(AnimationTargetParameters {
+            enabled: enabled != 0,
+            index: index_in_list,
+            sector,
+            file: open_pod_pbdf::c_string(file),
+        })
+    }
+
+    /// The first `N` 32-bit fields of a record.
+    fn ints<const N: usize>(&self, index: i32) -> Option<[i32; N]> {
+        let bytes = self.get(index)?.get(..N * INT_SIZE)?;
+        let mut out = [0; N];
+        let (fields, _) = bytes.as_chunks::<INT_SIZE>();
+        for (value, field) in out.iter_mut().zip(fields) {
+            *value = i32::from_le_bytes(*field);
+        }
+        Some(out)
+    }
+}
+
+/// `Deplace Anim`'s parameters: `{int32 dx, dy, calls}`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShuttleParameters {
+    /// The step along X, in whole units.
+    pub dx: i32,
+    /// The step along Y, in whole units.
+    pub dy: i32,
+    /// Calls of one round: back for the first half, forth for the second.
+    pub calls: i32,
+}
+
+/// The parameters of an event that names an animation placement:
+/// `{int32 enabled, index, sector; char file[32]}`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnimationTargetParameters {
+    /// Whether the event acts at all.
+    pub enabled: bool,
+    /// The placement in its list, from 1.
+    pub index: i32,
+    /// The list: −1 the global one, else the sector's.
+    pub sector: i32,
+    /// The animation file (`.anc`) the placement belongs to.
+    pub file: String,
 }
 
 /// Event types (`.tev`): names, and the parameters of each.
@@ -181,4 +243,44 @@ pub(super) fn parse_speakers(r: &mut Reader<'_>) -> Result<Vec<Speaker>> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(fields: &[i32], file: &[u8], size: usize) -> EventParameters {
+        let mut data: Vec<u8> = fields.iter().flat_map(|f| f.to_le_bytes()).collect();
+        data.extend_from_slice(file);
+        data.resize(size, 0);
+        EventParameters { size, data }
+    }
+
+    #[test]
+    fn records_read_as_their_events_take_them() {
+        let shuttle = record(&[3, -2, 8], &[], 12);
+        assert_eq!(
+            shuttle.shuttle(0),
+            Some(ShuttleParameters {
+                dx: 3,
+                dy: -2,
+                calls: 8
+            })
+        );
+        assert_eq!(shuttle.int(0), Some(3));
+        assert_eq!(shuttle.shuttle(1), None);
+
+        let target = record(&[1, 2, -1], b"MEGAPOL.anc\0junk", 0x2C);
+        assert_eq!(
+            target.animation_target(0),
+            Some(AnimationTargetParameters {
+                enabled: true,
+                index: 2,
+                sector: -1,
+                file: "MEGAPOL.anc".to_owned(),
+            })
+        );
+        // Too short for a name.
+        assert_eq!(record(&[1, 2, -1], &[], 12).animation_target(0), None);
+    }
 }

@@ -7,11 +7,12 @@ use crate::collide::Hull;
 use crate::damage::{Damage, DamageMode, WheelBase};
 use crate::gearbox::Shift;
 use crate::graph::GraphPosition;
-use crate::script::{Effect, WrongWayCheck};
+use crate::script::Effect;
 use crate::skid::SkidMarks;
 use crate::smoke::TyreSmoke;
 use crate::sound::{CarSoundEvent, SoundState};
 use crate::steering::Assist;
+use crate::tick::WrongWayCheck;
 
 /// The wheels: front right, rear right, front left, rear left.
 pub const WHEELS: usize = 4;

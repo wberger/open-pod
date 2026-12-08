@@ -220,7 +220,12 @@ pub(crate) fn start_session_on(
         let slots = places[humans.len()..]
             .iter()
             .map(|&k| &track.forward.grid[k]);
-        session.add_rivals(AiTrack::new(track, lines), difficulty, entries, slots);
+        session.add_rivals(
+            AiTrack::new(session.script(), lines),
+            difficulty,
+            entries,
+            slots,
+        );
     }
     // The start ranks are the slots; Time Attack's one racer has rank 1.
     if run.kind == RunKind::Race {
@@ -229,11 +234,11 @@ pub(crate) fn start_session_on(
     Ok(session)
 }
 
-/// The sound banks with the humans' cars (`sounds`, by human) and the rivals', or `None` if
-/// they cannot be read: the game then runs silent.
+/// The sound banks with the humans' cars (`sounds`, by human) and the rivals', and the track's
+/// sound places (`places`); `None` if they cannot be read: the game then runs silent.
 pub(crate) fn load_audio(
     data: &GameData<DirSource>,
-    track: &Track,
+    places: TrackSounds,
     track_id: &str,
     sounds: &[open_pod_formats::car::CarSounds],
     rivals: &[(&Competitor, open_pod_formats::car::Car)],
@@ -246,9 +251,8 @@ pub(crate) fn load_audio(
         }
     };
     let track_bank: Option<SoundBank> = data.load_sound_bank(track_id).ok();
-    let scripts = TrackSounds::new(track);
     let (&first, others) = sounds.split_first()?;
-    let mut audio = RaceAudio::new(&fixed, track_bank.as_ref(), first, scripts);
+    let mut audio = RaceAudio::new(&fixed, track_bank.as_ref(), first, places);
     for &sounds in others {
         audio.add_human(sounds);
     }

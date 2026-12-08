@@ -7,8 +7,9 @@ use open_pod_formats::AssetVariant;
 use open_pod_formats::track::Track;
 use open_pod_math::FixedVec3;
 use open_pod_physics::{
-    Car, CollisionWorld, Difficulty, Input, Race, RaceMessage, Racer, RacerKind, RunKind, Script,
-    ScriptState, Scripting, Setup, TICK_DT, box_extents,
+    Action, BeaconCrossing, Car, CollisionWorld, CrossingDirection, Difficulty, Input, Race,
+    RaceMessage, Racer, RacerKind, RunKind, Script, ScriptState, Scripting, Setup, TICK_DT, Timing,
+    box_extents,
 };
 
 /// Ticks a driver gets for two laps: well over the game's reference times.
@@ -223,4 +224,30 @@ fn two_laps_along_the_line_are_counted_and_timed() {
         assert_eq!(*lap, sum);
     }
     assert_eq!(race.best_lap, progress.lap_times.iter().copied().min());
+}
+
+/// The lap line counts forward only: crossed backward, its chain times nothing.
+#[test]
+fn the_lap_line_counts_forward_only() {
+    /// BELTANE's lap line.
+    const LINE: usize = 35;
+    let Some((_, _, track)) = start() else {
+        eprintln!("no game data: skipped");
+        return;
+    };
+    let script = Script::new(&track);
+    let racer = Racer {
+        kind: RacerKind::Human,
+        lap: 1,
+    };
+    let crossed = |direction| {
+        let crossing = BeaconCrossing {
+            beacon: LINE,
+            direction,
+        };
+        let mut state = ScriptState::new(&script);
+        (script.crossing(crossing, racer, &mut state)).contains(&Action::Timing(Timing::LapLine))
+    };
+    assert!(crossed(CrossingDirection::Forward));
+    assert!(!crossed(CrossingDirection::Backward));
 }

@@ -102,6 +102,7 @@ impl Snapshot {
             &self.cars,
             &self.objects,
             &self.ranking,
+            &self.script_state,
             self.race_time,
             self.ticks,
         )
@@ -116,18 +117,20 @@ struct Outbox {
     humans: Vec<(Vec<RaceMessage>, GapRequests)>,
 }
 
-/// The simulation's digest: the cars, the moving objects, the order and the clock. It hashes
-/// their debug text, which holds every field, so nothing is left out by mistake.
+/// The simulation's digest: the cars, the moving objects, the order, the chains' state and the
+/// clock. It hashes their debug text, which holds every field, so nothing is left out by mistake.
 fn digest(
     cars: &[Car],
     objects: &TrackObjects,
     ranking: &Ranking,
+    script_state: &ScriptState,
     race_time: Fixed,
     ticks: u32,
 ) -> u64 {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hasher = DefaultHasher::new();
-    format!("{cars:?}{objects:?}{ranking:?}{race_time:?}{ticks}").hash(&mut hasher);
+    let text = format!("{cars:?}{objects:?}{ranking:?}{script_state:?}{race_time:?}{ticks}");
+    text.hash(&mut hasher);
     hasher.finish()
 }
 
@@ -214,11 +217,11 @@ pub(crate) struct Session {
     /// Per placement, the sector its object is in as of the newest tick (`spheres[0]`): the game
     /// draws it with that sector.
     object_sectors: Vec<Option<usize>>,
-    /// The track's event chains.
-    pub(crate) script: Script,
+    /// The track's event chains, the simulated track's.
+    script: Script,
     /// What running them changed.
     script_state: ScriptState,
-    /// The sounds of the race's start phase, which the first tick plays.
+    /// The sounds of the race's start phase, for the audio to play with the first tick.
     start_sounds: Vec<TrackSound>,
     world: CollisionWorld,
     clock: FrameClock,
@@ -297,7 +300,7 @@ impl Session {
             object_poses: Vec::new(),
             object_sectors: Vec::new(),
             script: Script::default(),
-            script_state: ScriptState::new(&Script::default()),
+            script_state: ScriptState::default(),
             start_sounds: Vec::new(),
             world,
             clock: FrameClock::default(),
@@ -495,6 +498,7 @@ impl Session {
             &self.cars,
             &self.objects,
             &self.ranking,
+            &self.script_state,
             self.race_time,
             self.ticks,
         )
@@ -553,7 +557,7 @@ impl Session {
             self.run_crossings(racer);
         }
         self.answer_pushes();
-        self.race_effects();
+        self.hand_overs();
         self.update_race();
     }
 
@@ -575,20 +579,36 @@ impl Session {
             .collect();
     }
 
+    /// The sounds of the race's start phase.
+    pub(crate) fn start_sounds(&self) -> &[TrackSound] {
+        &self.start_sounds
+    }
+
+    /// The track's event chains: what the computer drivers' lines are wired to.
+    pub(crate) fn script(&self) -> &Script {
+        &self.script
+    }
+
     /// The chains of a racer's crossings not run yet, as that racer.
     fn run_crossings(&mut self, racer: usize) {
+        let as_racer = self.racer(racer);
+        let mut scripting = Scripting {
+            script: &self.script,
+            state: &mut self.script_state,
+        };
+        let graph = self.world.graph.as_ref();
+        scripting.run_crossings(&mut self.cars[racer], as_racer, graph);
+    }
+
+    /// A racer as the chains' conditions read it: human or not, and its lap.
+    fn racer(&self, racer: usize) -> Racer {
         let kind = if racer < self.humans.len() {
             RacerKind::Human
         } else {
             RacerKind::Computer
         };
         let lap = self.race_of(racer).map_or(0, |race| race.progress.lap);
-        let mut scripting = Scripting {
-            script: &self.script,
-            state: &mut self.script_state,
-        };
-        let graph = self.world.graph.as_ref();
-        scripting.run_crossings(&mut self.cars[racer], Racer { kind, lap }, graph);
+        Racer { kind, lap }
     }
 
     /// The events ran during the car's tick, before the camera's update: the car's ceiling, and the
@@ -634,7 +654,7 @@ impl Session {
                     (&self.cars[human.watched], &human.camera)
                 })
                 .collect();
-            audio.update(humans, &listeners, rivals, &self.start_sounds);
+            audio.update(humans, &listeners, rivals);
         }
     }
 
@@ -744,27 +764,19 @@ impl Session {
         });
     }
 
-    /// What the tick's chains do to the race as a whole: the hidden shortcuts open, humans' cars
-    /// change driver.
-    fn race_effects(&mut self) {
-        let mut reveals = 0;
-        let mut hand_overs = Vec::new();
-        for (racer, car) in self.cars.iter().enumerate() {
-            for effect in &car.effects {
-                match effect.action {
-                    Action::RevealShortcuts => reveals += 1,
-                    Action::HandOver(to) if racer < self.humans.len() => {
-                        hand_overs.push((racer, to));
-                    }
-                    _ => {}
-                }
-            }
-        }
-        if let Some(ai) = &mut self.ai {
-            for _ in 0..reveals {
-                ai.track.reveal_shortcuts();
-            }
-        }
+    /// The tick's hand-overs: humans' cars change driver.
+    fn hand_overs(&mut self) {
+        let humans = &self.cars[..self.humans.len()];
+        let hand_overs: Vec<(usize, Controller)> = (humans.iter().enumerate())
+            .flat_map(|(human, car)| {
+                car.effects
+                    .iter()
+                    .filter_map(move |effect| match effect.action {
+                        Action::HandOver(to) => Some((human, to)),
+                        _ => None,
+                    })
+            })
+            .collect();
         for (human, to) in hand_overs {
             self.hand_over(human, to);
         }
@@ -808,7 +820,7 @@ impl Session {
             return false;
         };
         let ai = self.ai.get_or_insert_with(|| AiState {
-            track: AiTrack::new(track, lines),
+            track: AiTrack::new(&self.script, lines),
             shared: AiShared::default(),
             difficulty,
         });
@@ -858,6 +870,7 @@ impl Session {
             standings: self.standings(),
             laps: self.laps(),
             countdown: !self.started,
+            shortcut_reveals: self.script_state.shortcut_reveals(),
         }
     }
 
@@ -896,6 +909,7 @@ impl Session {
     fn drive_rivals(&mut self, drivers: Drivers) {
         let moment = self.moment();
         let field = self.field();
+        let racers: Vec<Racer> = (0..self.cars.len()).map(|r| self.racer(r)).collect();
         let Some(AiState {
             track,
             shared,
@@ -912,15 +926,24 @@ impl Session {
             if drivers == Drivers::StillRacing && rival_finished(rival) {
                 continue;
             }
+            // The reveals as of now: an earlier car's chains may have made one this tick.
             let view = RaceView {
                 reference: reference(k, field, order),
+                shortcut_reveals: self.script_state.shortcut_reveals(),
                 ..view
             };
+            let driven = (rival.driver).drive(me, &mut self.cars, &view, shared, TICK_DT);
             let mut scripting = Scripting {
                 script: &self.script,
                 state: &mut self.script_state,
             };
-            (rival.driver).drive(me, &mut self.cars, &view, shared, &mut scripting, TICK_DT);
+            let graph = self.world.graph.as_ref();
+            scripting.run_crossings(&mut self.cars[me], racers[me], graph);
+            let view = RaceView {
+                shortcut_reveals: self.script_state.shortcut_reveals(),
+                ..view
+            };
+            (rival.driver).follow(me, &self.cars, &view, driven.before, driven.dt);
             rival.answered = self.cars[me].effects.len();
         }
     }
@@ -1640,6 +1663,7 @@ struct Moment {
     standings: Vec<Standing>,
     laps: u8,
     countdown: bool,
+    shortcut_reveals: u32,
 }
 
 impl Moment {
@@ -1658,6 +1682,7 @@ impl Moment {
             countdown: self.countdown,
             difficulty,
             laps: self.laps,
+            shortcut_reveals: self.shortcut_reveals,
         }
     }
 }
@@ -2058,8 +2083,6 @@ pub(crate) mod tests {
         assert!(results.best_lap.is_some() || results.player_best.is_none());
     }
 
-    /// The autopilot drives the player along the line: a lap of BELTANE alone, which takes the
-    /// track's best lap.
     /// `Fin Course` puts a computer driver at a human's wheel, `Fin Dep L` takes it away.
     #[test]
     fn hand_over_switches_the_driver() {
@@ -2094,6 +2117,8 @@ pub(crate) mod tests {
         assert!(s.humans[PLAYER].pilot.is_some());
     }
 
+    /// The autopilot drives the player along the line: a lap of BELTANE alone, which takes the
+    /// track's best lap.
     #[test]
     fn the_autopilot_drives_a_lap() {
         /// A 60 Hz frame.
@@ -2493,6 +2518,39 @@ pub(crate) mod tests {
         )
         .expect("session");
         Some((s, track))
+    }
+
+    /// A shortcut reveal is race state: the checksum tells it, a rollback takes it back.
+    #[test]
+    fn a_rollback_takes_a_reveal_back() {
+        use open_pod_physics::{BeaconCrossing, CrossingDirection, Racer, RacerKind};
+        let (Some(data), Some((mut session, _))) = (crate::fixtures::game_data(), two_humans())
+        else {
+            eprintln!("no game data: skipped");
+            return;
+        };
+        // CANYON's beacon 8 runs `Pistes cachees` forward.
+        let canyon = Script::new(&crate::fixtures::track(&data, "CANYON"));
+        let mut revealed = ScriptState::new(&canyon);
+        let crossing = BeaconCrossing {
+            beacon: 8,
+            direction: CrossingDirection::Forward,
+        };
+        let racer = Racer {
+            kind: RacerKind::Computer,
+            lap: 1,
+        };
+        let _ = canyon.crossing(crossing, racer, &mut revealed);
+        assert_eq!(revealed.shortcut_reveals(), 1);
+
+        let saved = session.snapshot();
+        let before = session.checksum();
+        session.script_state = revealed;
+        assert_ne!(session.checksum(), before);
+
+        session.restore(&saved);
+        assert_eq!(session.script_state.shortcut_reveals(), 0);
+        assert_eq!(session.checksum(), before);
     }
 
     /// A rollback's ground: the state saved, ticks run on wrong controls, the state restored

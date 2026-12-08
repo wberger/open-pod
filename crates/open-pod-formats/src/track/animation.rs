@@ -47,6 +47,15 @@ pub struct LoopFrames {
     pub end: i32,
 }
 
+/// Where a placed animation shows, as it plays: its frame, and how far events moved it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnimationFrame {
+    /// The frame, from 0.
+    pub frame: usize,
+    /// The move of its placement, in world units.
+    pub offset: FixedVec3,
+}
+
 /// One `.ani` file. Its 2-D sprite tracks are read past (no shipped track has any).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AnimationFile {
@@ -58,6 +67,14 @@ pub struct AnimationFile {
     pub loop_frames: Option<LoopFrames>,
     /// The 3-D tracks.
     pub tracks: Vec<ObjectTrack>,
+}
+
+impl AnimationFile {
+    /// The wrong-way sign, played per view apart from the scenery.
+    #[must_use]
+    pub fn is_wrong_way(&self) -> bool {
+        self.file.eq_ignore_ascii_case(WRONG_WAY_ANIMATION)
+    }
 }
 
 /// A placed animation.
@@ -123,6 +140,20 @@ pub struct Animations {
 }
 
 impl Animations {
+    /// Every placement with its list, numbered as the playback and the scene count them: list by
+    /// list, each in its order, the wrong-way sign included.
+    pub fn numbered(&self) -> impl Iterator<Item = (usize, &AnimationPlacement)> {
+        (self.placements.iter().enumerate())
+            .flat_map(|(list, placements)| placements.iter().map(move |p| (list, p)))
+    }
+
+    /// The number ([`Self::numbered`]) of placement `index` of list `list`, if the list has it.
+    #[must_use]
+    pub fn placement_number(&self, list: usize, index: usize) -> Option<usize> {
+        let before: usize = self.placements.get(..list)?.iter().map(Vec::len).sum();
+        (index < self.placements.get(list)?.len()).then_some(before + index)
+    }
+
     /// Parses the animations of file `name`; `sectors` is the route's sector count.
     pub(super) fn parse(
         r: &mut Reader<'_>,
@@ -456,6 +487,34 @@ mod tests {
     use super::*;
     use crate::common::{Face, FaceFill, FaceIndices, FaceProperty, Shading};
     use open_pod_math::Fixed;
+
+    /// Placements count list by list: the global list's first, then each sector's.
+    #[test]
+    fn placements_are_numbered_list_by_list() {
+        let placement = AnimationPlacement {
+            descriptor: 0,
+            start: AnimationStart::Running,
+            motion: AnimationMotion::Advancing,
+            speed: 0,
+            fixed: false,
+            frame_events: Vec::new(),
+            position: FixedVec3::ZERO,
+            rotation: FixedMat3::IDENTITY,
+        };
+        let animations = Animations {
+            name: String::new(),
+            events: Vec::new(),
+            files: Vec::new(),
+            placements: vec![vec![placement.clone(); 2], Vec::new(), vec![placement; 3]],
+        };
+        let lists: Vec<usize> = animations.numbered().map(|(list, _)| list).collect();
+        assert_eq!(lists, [0, 0, 2, 2, 2]);
+        assert_eq!(animations.placement_number(0, 1), Some(1));
+        assert_eq!(animations.placement_number(2, 0), Some(2));
+        assert_eq!(animations.placement_number(2, 3), None);
+        assert_eq!(animations.placement_number(1, 0), None);
+        assert_eq!(animations.placement_number(9, 0), None);
+    }
 
     fn face(indices: FaceIndices) -> Face {
         Face {

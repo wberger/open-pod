@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use glam::{Mat4, Vec3};
 use open_pod_formats::common::{FaceFill, FaceIndices, Mesh, Shading};
-use open_pod_formats::track::{AnimationFile, Animations, Track, WRONG_WAY_ANIMATION};
+use open_pod_formats::track::{AnimationFile, Animations, Track};
 use open_pod_math::{FixedMat3, FixedVec3};
 
 use crate::animation::{AnimatedFaces, AnimatedObject, variant_of_key};
@@ -381,32 +381,29 @@ fn build_animated_objects(
     profile: RenderProfile,
 ) -> Vec<AnimatedObject> {
     let mut out = Vec::new();
-    let mut counted = 0..;
-    for (list, placements) in anims.placements.iter().enumerate() {
+    for (number, (list, placement)) in anims.numbered().enumerate() {
+        let file = &anims.files[placement.descriptor];
+        if file.is_wrong_way() {
+            continue;
+        }
         let lights = sector_lights.for_list(list);
-        for (placement, index) in placements.iter().zip(&mut counted) {
-            let file = &anims.files[placement.descriptor];
-            if file.file.eq_ignore_ascii_case(WRONG_WAY_ANIMATION) {
-                continue;
-            }
-            let base = (placement.position, placement.rotation);
-            let frames = usize::try_from(file.frame_count).unwrap_or(0).max(1);
-            let light = PartLight {
-                atlases,
-                object_light,
-                lights: &lights,
-                profile,
-            };
-            for part in file_parts(file, chapters, base, frames, &light) {
-                out.push(AnimatedObject {
-                    atlas: part.atlas,
-                    mesh: part.mesh,
-                    poses: part.poses,
-                    placement: index,
-                    // List 0 is global, list `1 + s` sector `s`.
-                    sector: list.checked_sub(1),
-                });
-            }
+        let base = (placement.position, placement.rotation);
+        let frames = usize::try_from(file.frame_count).unwrap_or(0).max(1);
+        let light = PartLight {
+            atlases,
+            object_light,
+            lights: &lights,
+            profile,
+        };
+        for part in file_parts(file, chapters, base, frames, &light) {
+            out.push(AnimatedObject {
+                atlas: part.atlas,
+                mesh: part.mesh,
+                poses: part.poses,
+                placement: number,
+                // List 0 is global, list `1 + s` sector `s`.
+                sector: list.checked_sub(1),
+            });
         }
     }
     out

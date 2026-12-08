@@ -45,16 +45,18 @@ impl TrackDirection {
 }
 
 pub use animation::{
-    AnimatedFace, AnimationFile, AnimationKey, AnimationMotion, AnimationPlacement, AnimationStart,
-    Animations, FaceList, FrameEvent, LoopFrames, ObjectTrack, TextureAnimation, TextureAnimations,
-    TextureKey, WRONG_WAY_ANIMATION,
+    AnimatedFace, AnimationFile, AnimationFrame, AnimationKey, AnimationMotion, AnimationPlacement,
+    AnimationStart, Animations, FaceList, FrameEvent, LoopFrames, ObjectTrack, TextureAnimation,
+    TextureAnimations, TextureKey, WRONG_WAY_ANIMATION,
 };
 pub use competitors::{Attack, Competitor};
 pub use direction::{
     Beacon, Beacons, Difficulty, Direction, DrivingLines, GridSlot, LapTimes, TrackEvent, Trail,
 };
 pub use environment::{DecorDescriptor, DecorPlacement, Environment};
-pub use events::{EventParameters, Macros, Phases, Speaker};
+pub use events::{
+    AnimationTargetParameters, EventParameters, Macros, Phases, ShuttleParameters, Speaker,
+};
 pub use graph::{GraphArc, GraphNeighbour, GraphNode, TrackGraph};
 pub use lighting::TrackLighting;
 pub use repair::RepairZone;

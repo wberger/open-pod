@@ -4,8 +4,8 @@
 use open_pod_data::{DirSource, GameData, locate_data_dir};
 use open_pod_formats::AssetVariant;
 use open_pod_physics::{
-    AiDriver, AiShared, AiTrack, Car, CollisionWorld, Difficulty, RaceView, Script, ScriptState,
-    Scripting, Setup, Standing, TICK_DT, box_extents,
+    AiDriver, AiShared, AiTrack, Car, CollisionWorld, Difficulty, RaceView, Racer, RacerKind,
+    Script, ScriptState, Scripting, Setup, Standing, TICK_DT, box_extents,
 };
 
 /// Long enough for the hairpin after SKYRACE's grid and the pipe.
@@ -31,7 +31,10 @@ fn skyrace_start_hairpin_is_the_right_way() {
     let difficulty = Difficulty::Normal;
     let world = CollisionWorld::from_track(&track, difficulty);
     let level = &track.forward.difficulties[difficulty.track_level()];
-    let lines = AiTrack::new(&track, level.driving_lines.as_ref().expect("lines"));
+    let lines = AiTrack::new(
+        &Script::new(&track),
+        level.driving_lines.as_ref().expect("lines"),
+    );
     let competitor = &track.competitors[difficulty.track_level()][0];
     // The player's slot behind the computer drivers.
     let slot = track.forward.grid.last().expect("grid");
@@ -64,20 +67,43 @@ fn skyrace_start_hairpin_is_the_right_way() {
             countdown: false,
             difficulty,
             laps: 3,
+            shortcut_reveals: 0,
         };
-        driver.drive(
+        drive(
+            &mut driver,
             0,
             &mut grid,
             &race,
             &mut shared,
-            &mut scripting(&script, &mut state),
-            TICK_DT,
+            &script,
+            &mut state,
         );
         most = most.max(grid[0].wrong_way);
     }
     assert_eq!(most, 0, "wrong-way checks in a row");
 }
 
-fn scripting<'a>(script: &'a Script, state: &'a mut ScriptState) -> Scripting<'a> {
-    Scripting { script, state }
+/// A computer driver's tick as the game runs it: the step, the crossings' chains, then the line
+/// followed with the reveals the chains made.
+fn drive(
+    driver: &mut AiDriver,
+    me: usize,
+    cars: &mut [Car],
+    race: &RaceView<'_>,
+    shared: &mut AiShared,
+    script: &Script,
+    state: &mut ScriptState,
+) {
+    let step = driver.drive(me, cars, race, shared, TICK_DT);
+    let racer = Racer {
+        kind: RacerKind::Computer,
+        lap: race.standings.get(me).map_or(0, |s| s.lap),
+    };
+    let graph = race.world.graph.as_ref();
+    Scripting { script, state }.run_crossings(&mut cars[me], racer, graph);
+    let race = RaceView {
+        shortcut_reveals: state.shortcut_reveals(),
+        ..*race
+    };
+    driver.follow(me, cars, &race, step.before, step.dt);
 }

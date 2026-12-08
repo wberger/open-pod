@@ -26,7 +26,7 @@ use crate::car::{CHASSIS, Car};
 use crate::gearbox::{Driver, REVERSE};
 use crate::graph::{Graph, GraphPosition};
 use crate::input::{AnalogControls, Input};
-use crate::script::{Action, DriverEvent, Effect, Racer, RacerKind, Scripting};
+use crate::script::{Action, DriverEvent, Effect};
 use crate::setup::Difficulty;
 use crate::world::CollisionWorld;
 use brain::{Choice, Handler, Mind, Seen};
@@ -112,6 +112,17 @@ pub struct RaceView<'a> {
     pub difficulty: Difficulty,
     /// Laps of the race.
     pub laps: u8,
+    /// `Pistes cachees` run so far ([`crate::ScriptState::shortcut_reveals`]).
+    pub shortcut_reveals: u32,
+}
+
+/// What [`AiDriver::drive`] leaves to [`AiDriver::follow`], once the crossings' chains ran.
+#[derive(Clone, Copy, Debug)]
+pub struct Driven {
+    /// The chassis before the step.
+    pub before: FixedVec3,
+    /// The step's time, the rubber band's included.
+    pub dt: Fixed,
 }
 
 /// The rubber band's record (driver `+0x90`).
@@ -180,16 +191,16 @@ impl AiDriver {
         self.target
     }
 
-    /// One tick of car `me`; the chains of its crossings run then.
+    /// One tick of car `me`, up to its step. Then the chains of its crossings run
+    /// ([`crate::Scripting::run_crossings`]), then [`Self::follow`] with what this returns.
     pub fn drive(
         &mut self,
         me: usize,
         cars: &mut [Car],
         race: &RaceView<'_>,
         shared: &mut AiShared,
-        scripting: &mut Scripting<'_>,
         dt: Fixed,
-    ) {
+    ) -> Driven {
         let world = race.world;
         let dt = dt * self.rubber_band(me, cars, world.graph.as_ref(), race, shared);
         let input = self.control(me, cars, race, shared, dt);
@@ -198,17 +209,13 @@ impl AiDriver {
         let car = &mut cars[me];
         let before = car.parts[CHASSIS].pos;
         car.step(input, AnalogControls::DIGITAL, world, dt, Driver::Computer);
-        let racer = Racer {
-            kind: RacerKind::Computer,
-            lap: race.standings.get(me).map_or(0, |s| s.lap),
-        };
-        scripting.run_crossings(car, racer, world.graph.as_ref());
-        self.follow(me, cars, race, before, dt);
+        Driven { before, dt }
     }
 
-    /// An autopilot's half of [`Self::drive`]: the controls for car `me`, its wheels steered,
-    /// without the rubber band. The car ticks itself ([`Car::tick_steered`]), its crossings' chains
-    /// run ([`Scripting::run_crossings`]), then [`Self::follow`] runs. Not in the game: it drives the player's car for tests.
+    /// An autopilot's part of [`Self::drive`]: the controls for car `me`, its wheels steered,
+    /// without the rubber band. The car ticks itself ([`Car::tick_steered`]), its crossings'
+    /// chains run, then [`Self::follow`] runs. Not in the game: it drives the player's car for
+    /// tests.
     pub fn steer(
         &mut self,
         me: usize,
@@ -432,7 +439,7 @@ impl AiDriver {
     /// The section, constraint and pit events of crossed beacons, in chain order. `me` is the
     /// driver's racer.
     pub fn on_crossings(&mut self, me: usize, car: &Car, effects: &[Effect], race: &RaceView<'_>) {
-        let (track, graph) = (race.track, race.world.graph.as_ref());
+        let track = race.track;
         for effect in effects {
             let Action::Driver(event, at) = effect.action else {
                 continue;
@@ -440,7 +447,7 @@ impl AiDriver {
             match event {
                 DriverEvent::Section => {
                     if let Some(&section) = track.section_events.get(&at) {
-                        self.enter_section(car, section, track, graph);
+                        self.enter_section(car, section, race);
                     }
                 }
                 DriverEvent::Constraint => {
@@ -479,12 +486,14 @@ impl AiDriver {
     }
 
     /// Takes a line of the section: the chosen one, else the first of the section's first arc.
-    fn enter_section(&mut self, car: &Car, section: usize, track: &AiTrack, graph: Option<&Graph>) {
+    fn enter_section(&mut self, car: &Car, section: usize, race: &RaceView<'_>) {
+        let (track, graph) = (race.track, race.world.graph.as_ref());
         if track.sections.get(section).is_none_or(Vec::is_empty) {
             return;
         }
+        let speed = car.vel.length_by_squares();
         let chosen = track
-            .choose(section, self.level, car.vel.length_by_squares())
+            .choose(section, self.level, speed, race.shortcut_reveals)
             .or_else(|| {
                 let arc = *graph?.outgoing(section).first()?;
                 let line = usize::try_from(*graph?.arc_trails(arc).first()?).ok()?;
@@ -830,6 +839,7 @@ mod tests {
                 countdown: w[10] != 0,
                 difficulty: Difficulty::Normal,
                 laps: 3,
+                shortcut_reveals: 0,
             };
             let input = driver.control(0, &mut cars, &race, &mut shared, TICK_DT);
 
@@ -925,7 +935,7 @@ mod tests {
                 let mut track = AiTrack::default();
                 let lines = read_lines(w, &mut track.positions);
                 track.sections.push(lines);
-                let chosen = track.choose(0, level, vel.length_by_squares());
+                let chosen = track.choose(0, level, vel.length_by_squares(), 0);
                 vec![chosen.map_or(-1, |(i, _)| i as i64)]
             }
             "recovery" => {

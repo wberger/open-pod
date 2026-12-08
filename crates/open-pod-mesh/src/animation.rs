@@ -3,7 +3,7 @@
 //! whether it is drawn, is up to the game's playback (`open_pod_physics::AnimationPlayer`).
 
 use glam::Mat4;
-use open_pod_math::FixedVec3;
+use open_pod_formats::track::AnimationFrame;
 
 use crate::{TriMesh, coords};
 
@@ -16,21 +16,21 @@ pub struct AnimatedObject {
     pub mesh: TriMesh,
     /// World transform per animation frame.
     pub poses: Vec<Mat4>,
-    /// Its placement, counted over all lists in order, the wrong-way sign's included.
+    /// Its placement's number ([`open_pod_formats::track::Animations::numbered`]).
     pub placement: usize,
     /// The sector it is drawn with; `None` for the global list, drawn regardless.
     pub sector: Option<usize>,
 }
 
 impl AnimatedObject {
-    /// The world transform at `frame` (the last past the end), its placement moved by `offset`.
+    /// The world transform where its placement shows (the last pose past the end).
     #[must_use]
-    pub fn pose(&self, frame: usize, offset: FixedVec3) -> Mat4 {
-        let pose = (self.poses.get(frame))
+    pub fn pose(&self, shown: AnimationFrame) -> Mat4 {
+        let pose = (self.poses.get(shown.frame))
             .or(self.poses.last())
             .copied()
             .unwrap_or(Mat4::IDENTITY);
-        Mat4::from_translation(coords::to_render(offset)) * pose
+        Mat4::from_translation(coords::to_render(shown.offset)) * pose
     }
 }
 
@@ -82,7 +82,7 @@ mod tests {
     /// A moved placement carries its parts along; past the end the last pose stays.
     #[test]
     fn poses_follow_frame_and_offset() {
-        use open_pod_math::Fixed;
+        use open_pod_math::{Fixed, FixedVec3};
 
         let object = AnimatedObject {
             atlas: 0,
@@ -93,11 +93,12 @@ mod tests {
             placement: 0,
             sector: None,
         };
-        assert_eq!(object.pose(2, FixedVec3::ZERO).w_axis.x, 2.0);
-        assert_eq!(object.pose(9, FixedVec3::ZERO).w_axis.x, 3.0);
+        let at = |frame, offset| AnimationFrame { frame, offset };
+        assert_eq!(object.pose(at(2, FixedVec3::ZERO)).w_axis.x, 2.0);
+        assert_eq!(object.pose(at(9, FixedVec3::ZERO)).w_axis.x, 3.0);
         let up = FixedVec3::new(Fixed::ZERO, Fixed::ZERO, Fixed::from_int(5));
         // POD's Z is the renderer's Y.
-        assert_eq!(object.pose(1, up).w_axis.y, 5.0);
+        assert_eq!(object.pose(at(1, up)).w_axis.y, 5.0);
     }
 
     #[test]

@@ -4,6 +4,7 @@
 
 use open_pod_formats::common::SoundId;
 use open_pod_formats::track::Track;
+use open_pod_physics::TrackSound;
 
 /// A place sounds come from.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -12,17 +13,20 @@ pub(crate) struct TrackSpeaker {
     pub(crate) sound: SoundId,
 }
 
-/// The places of a track's sounds.
+/// The places of a track's sounds, and what plays as the race starts.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TrackSounds {
     /// By index; `None` where the game would play nothing: unused, or without a sound.
     pub(crate) speakers: Vec<Option<TrackSpeaker>>,
     /// Per beacon of the forward direction, its first corner: where `Son Source` plays.
     beacons: Vec<[f32; 3]>,
+    /// The start phase's sounds ([`crate::session::Session::start_sounds`]).
+    pub(crate) start: Vec<TrackSound>,
 }
 
 impl TrackSounds {
-    pub(crate) fn new(track: &Track) -> Self {
+    /// The places of the simulated track, whose beacons and speakers the sound events name.
+    pub(crate) fn new(track: &Track, start: &[TrackSound]) -> Self {
         let speakers = track
             .speakers
             .iter()
@@ -37,7 +41,11 @@ impl TrackSounds {
             .flat_map(|file| &file.beacons)
             .map(|beacon| beacon.corners[0].to_f32_array())
             .collect();
-        Self { speakers, beacons }
+        Self {
+            speakers,
+            beacons,
+            start: start.to_vec(),
+        }
     }
 
     /// A speaker, if it plays anything.
@@ -115,7 +123,7 @@ mod tests {
             (0..4).map(TrackSound::Speaker).collect::<Vec<_>>()
         );
         // Speakers 5 to 7 are not in use.
-        let places = TrackSounds::new(&track);
+        let places = TrackSounds::new(&track, &[]);
         assert!(places.speaker(4).is_none());
         assert!(places.speaker(1).is_some());
     }

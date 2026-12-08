@@ -9,9 +9,10 @@
 
 use std::collections::HashMap;
 
-use open_pod_formats::track::{DrivingLines, Track};
+use open_pod_formats::track::DrivingLines;
 use open_pod_math::{Fixed, FixedVec3};
 
+use crate::beacons::Chains;
 use crate::graph::{Graph, GraphPosition};
 use crate::script::{DriverEvent, EventRef, Script};
 
@@ -27,7 +28,8 @@ pub(crate) const START: u32 = 6;
 const DISABLED: u32 = 0x80;
 /// A hidden shortcut's line.
 const SHORTCUT: u32 = 0x40;
-/// A shortcut this high is hidden: above every driver's level; `Pistes cachees` brings it down.
+/// A shortcut this high is hidden: above every driver's level. Each `Pistes cachees` brings it
+/// down by as much, while it is that high.
 const HIDDEN: i32 = 30;
 /// The speed parameter: the high half.
 pub(crate) const PARAMETER: u32 = 0xFFFF_0000;
@@ -40,7 +42,8 @@ const REACHED: Fixed = Fixed::from_int(8);
 /// At a fork, a car this far from its graph point looks at the other arcs.
 const OFF_ARC: Fixed = Fixed::from_int(50);
 
-/// One driving line.
+/// One driving line. Its fields stay as loaded: what the race changes is in the script's state, which
+/// a rollback restores.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Line {
     /// The file's int32, read back as the int16 the loader packs it into.
@@ -51,6 +54,20 @@ pub(crate) struct Line {
     pub count: usize,
     /// The constraint word.
     pub flags: u32,
+}
+
+impl Line {
+    /// Its level after `reveals` runs of `Pistes cachees`: each brings a shortcut at 30 or more down
+    /// by 30.
+    fn level_after(&self, reveals: u32) -> i32 {
+        if self.flags & SHORTCUT == 0 || self.level < HIDDEN {
+            return self.level;
+        }
+        let steps = u32::try_from(self.level / HIDDEN)
+            .unwrap_or_default()
+            .min(reveals);
+        self.level - HIDDEN * steps as i32
+    }
 }
 
 /// The lines of a race's difficulty.
@@ -69,9 +86,10 @@ pub struct AiTrack {
 }
 
 impl AiTrack {
-    /// The lines of one difficulty, wired to the forward direction's beacons.
+    /// The lines of one difficulty, wired to the events of the race's chains (`script`, the forward
+    /// direction's).
     #[must_use]
-    pub fn new(track: &Track, lines: &DrivingLines) -> Self {
+    pub fn new(script: &Script, lines: &DrivingLines) -> Self {
         let sections: Vec<Vec<Line>> = lines
             .sections
             .iter()
@@ -97,14 +115,13 @@ impl AiTrack {
         // The game writes the numbers into the events' parameters at load: each
         // beacon's first section event forward, then backward, takes the next section. A later
         // number for the same event, in a chain that shares it, wins.
-        let script = Script::new(track);
         let find = |first, wanted| script.find_driver_event(first, wanted);
         let mut section_events = HashMap::new();
         let mut constraint_events = HashMap::new();
         let mut pit_events = HashMap::new();
         let mut next = 0;
         for beacon in 0..script.beacon_count() {
-            let [forward, backward] = script.beacon_chains(beacon);
+            let Chains { forward, backward } = script.beacon_chains(beacon);
             // The pit search looks in the forward chain, then the backward one: a forward section's
             // pit decision may sit in the backward chain, where that chain's own section then
             // replaces it.
@@ -128,7 +145,7 @@ impl AiTrack {
         for &(beacon, constraint) in &lines.constraints {
             let forward = usize::try_from(beacon)
                 .ok()
-                .and_then(|b| script.beacon_chains(b)[0]);
+                .and_then(|b| script.beacon_chains(b).forward);
             if let Some(event) = find(forward, DriverEvent::Constraint) {
                 constraint_events.insert(event, constraint);
             }
@@ -143,14 +160,6 @@ impl AiTrack {
         }
     }
 
-    /// `Pistes cachees`: every shortcut line at a level from 30 comes down by 30.
-    pub fn reveal_shortcuts(&mut self) {
-        let lines = self.sections.iter_mut().flatten();
-        for line in lines.filter(|l| l.flags & SHORTCUT != 0 && l.level >= HIDDEN) {
-            line.level -= HIDDEN;
-        }
-    }
-
     /// A line point; the game reads on past the end, here the last point repeats.
     pub(crate) fn point(&self, index: usize) -> FixedVec3 {
         self.positions
@@ -162,14 +171,22 @@ impl AiTrack {
 
     /// The line a driver of this level takes at a section: the level nearest, on a tie a later line
     /// below the driver's level. `speed` is the car's, for lines that require one.
-    pub(crate) fn choose(&self, section: usize, level: i32, speed: Fixed) -> Option<(usize, Line)> {
+    /// `reveals` counts the `Pistes cachees` run so far.
+    pub(crate) fn choose(
+        &self,
+        section: usize,
+        level: i32,
+        speed: Fixed,
+        reveals: u32,
+    ) -> Option<(usize, Line)> {
         let mut best = WORST_LEVEL;
         let mut chosen = None;
         for (index, line) in self.sections.get(section)?.iter().enumerate() {
             if line.flags & DISABLED != 0 {
                 continue;
             }
-            let gap = (level - line.level).wrapping_abs();
+            let line_level = line.level_after(reveals);
+            let gap = (level - line_level).wrapping_abs();
             if gap > best {
                 continue;
             }
@@ -181,7 +198,7 @@ impl AiTrack {
                 continue;
             }
             if gap == best {
-                if line.level < level {
+                if line_level < level {
                     chosen = Some((index, *line));
                 }
             } else {
@@ -381,27 +398,47 @@ mod tests {
 
     use super::*;
 
-    /// Only hidden shortcuts come down: not other lines, not shortcuts already in reach.
+    /// Only hidden shortcuts come down, by 30 a reveal while at 30 or more.
     #[test]
-    fn revealing_lowers_hidden_shortcuts_only() {
+    fn reveals_lower_hidden_shortcuts_only() {
         let line = |level, flags| Line {
             level,
             start: 0,
             count: 1,
             flags,
         };
-        let mut ai = AiTrack {
-            sections: vec![vec![
+        let levels = |reveals| {
+            [
                 line(35, SHORTCUT),
                 line(29, SHORTCUT),
                 line(35, 0),
-                line(30, SHORTCUT | DISABLED),
-            ]],
+                line(65, SHORTCUT),
+            ]
+            .map(|l| l.level_after(reveals))
+        };
+        assert_eq!(levels(0), [35, 29, 35, 65]);
+        assert_eq!(levels(1), [5, 29, 35, 35]);
+        assert_eq!(levels(2), [5, 29, 35, 5]);
+        assert_eq!(levels(u32::MAX), [5, 29, 35, 5]);
+    }
+
+    /// A reveal changes the line taken, and taking the count back undoes it.
+    #[test]
+    fn the_choice_follows_the_reveals() {
+        let line = |level, flags| Line {
+            level,
+            start: 0,
+            count: 1,
+            flags,
+        };
+        let ai = AiTrack {
+            sections: vec![vec![line(9, 0), line(33, SHORTCUT)]],
             ..AiTrack::default()
         };
-        ai.reveal_shortcuts();
-        let levels: Vec<i32> = ai.sections[0].iter().map(|l| l.level).collect();
-        assert_eq!(levels, [5, 29, 35, 0]);
+        let chosen = |reveals| ai.choose(0, 4, Fixed::ZERO, reveals).map(|(k, _)| k);
+        assert_eq!(chosen(0), Some(0));
+        assert_eq!(chosen(1), Some(1));
+        assert_eq!(chosen(0), Some(0));
     }
 
     /// BELTANE's pit decisions get the sections next to its pit lines, as the loader hands them
@@ -418,7 +455,10 @@ mod tests {
             .load_track(tracks.iter().find(|t| t.id == "BELTANE").expect("BELTANE"))
             .expect("track");
         let level = &track.forward.difficulties[1];
-        let ai = AiTrack::new(&track, level.driving_lines.as_ref().expect("lines"));
+        let ai = AiTrack::new(
+            &Script::new(&track),
+            level.driving_lines.as_ref().expect("lines"),
+        );
 
         let mut decided: Vec<usize> = ai.pit_events.values().copied().collect();
         decided.sort_unstable();

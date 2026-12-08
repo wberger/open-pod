@@ -45,8 +45,37 @@ pub struct ScriptedBeacon {
     pub corners: [FixedVec3; 4],
     /// Plane normal.
     pub normal: FixedVec3,
-    /// Which ways have a chain: a crossing without one does nothing.
-    pub chains: [bool; 2],
+    /// Its chains: a crossing without one does nothing.
+    pub chains: Chains,
+}
+
+/// A beacon's chains: one per crossing direction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Chains {
+    /// Run when crossed forward.
+    pub forward: Option<usize>,
+    /// Run when crossed backward.
+    pub backward: Option<usize>,
+}
+
+impl Chains {
+    /// A beacon's, as the track file names them.
+    #[must_use]
+    pub fn of_beacon(beacon: &Beacon) -> Self {
+        Self {
+            forward: beacon.event_forward,
+            backward: beacon.event_backward,
+        }
+    }
+
+    /// The chain a crossing this way runs.
+    #[must_use]
+    pub fn of(self, direction: CrossingDirection) -> Option<usize> {
+        match direction {
+            CrossingDirection::Forward => self.forward,
+            CrossingDirection::Backward => self.backward,
+        }
+    }
 }
 
 /// The beacons of the forward direction that have event chains.
@@ -56,11 +85,8 @@ pub(crate) fn scripted_beacons(track: &Track) -> Vec<ScriptedBeacon> {
         return Vec::new();
     };
     let scripted = |(index, beacon): (usize, &Beacon)| {
-        let chains = [
-            beacon.event_forward.is_some(),
-            beacon.event_backward.is_some(),
-        ];
-        chains.contains(&true).then_some(ScriptedBeacon {
+        let chains = Chains::of_beacon(beacon);
+        (chains.forward.is_some() || chains.backward.is_some()).then_some(ScriptedBeacon {
             index,
             corners: beacon.corners,
             normal: beacon.normal,
@@ -120,6 +146,13 @@ impl ScriptedBeacon {
 }
 
 impl Car {
+    /// Forgets the crossings and their effects: a new tick's begin.
+    pub fn clear_crossings(&mut self) {
+        self.crossings.clear();
+        self.effects.clear();
+        self.scripted = 0;
+    }
+
     /// Notes the beacons the chassis crossed. A tick can cross twice: in its own step, and when a
     /// respawn puts the car back.
     pub(crate) fn cross_beacons(&mut self, world: &crate::CollisionWorld, from: FixedVec3) {
@@ -128,7 +161,7 @@ impl Car {
             let Some(direction) = beacon.crossed(from, to) else {
                 continue;
             };
-            if !beacon.chains[direction as usize] {
+            if beacon.chains.of(direction).is_none() {
                 continue;
             }
             self.crossings.push(BeaconCrossing {

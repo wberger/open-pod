@@ -16,7 +16,7 @@ use open_pod_mesh::{
     SignPlace, SignPlayer, TextureAtlas, TrackScene, VehicleScene, build_lit_mesh,
     build_tinted_mesh, sign_frame, trail_mesh, trail_positions, trail_white,
 };
-use open_pod_physics::{AnimationPlayer, Car, PLUME_QUADS, RIBBON_QUADS, Script, WHEELS};
+use open_pod_physics::{AnimationPlayer, Car, PLUME_QUADS, RIBBON_QUADS, WHEELS};
 use open_pod_render::{
     CarLook, FlareView, GpuScene, GpuSkidMarks, GpuSky, GpuSmoke, GpuTrack, LensFlare, Occluders,
     Viewport,
@@ -282,7 +282,7 @@ impl<'a> Graphics<'a> {
             profile,
             lit_tick: None,
             split,
-            animations: AnimationPlayer::new(track, &Script::new(track)),
+            animations: AnimationPlayer::new(track),
             clock_seconds: 0.0,
         })
     }
@@ -360,9 +360,7 @@ impl<'a> Graphics<'a> {
         let (scene, viewed) = (&self.scene, &self.viewed);
         let seen_by = |v: Option<usize>, s| v.is_none_or(|v| scene.draws(v, s));
         let dt = seconds - self.clock_seconds;
-        (self.animations).advance(&session.script, dt, |s| {
-            viewed.iter().any(|&v| seen_by(v, s))
-        });
+        (self.animations).advance(dt, |s| viewed.iter().any(|&v| seen_by(v, s)));
         self.clock_seconds = seconds;
         let animations = &self.animations;
         (self.track).animate(&self.scene, |k| animations.shown(k), seconds);

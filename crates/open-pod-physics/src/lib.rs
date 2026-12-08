@@ -37,10 +37,10 @@ mod tyre;
 mod walls;
 mod world;
 
-pub use ai::{AiDriver, AiShared, AiTrack, RaceView, Standing};
+pub use ai::{AiDriver, AiShared, AiTrack, Driven, RaceView, Standing};
 pub use animations::AnimationPlayer;
 pub use attack_gap::{Crossed, RunTimes, ghost_gaps, practice_gap, three_laps_gap};
-pub use beacons::{BeaconCrossing, CrossingDirection, ScriptedBeacon, TunnelEvent};
+pub use beacons::{BeaconCrossing, Chains, CrossingDirection, ScriptedBeacon, TunnelEvent};
 pub use camera::{Camera, CameraMode, CameraPose, Views, rear_pose};
 pub use camera_script::CameraEvent;
 pub use car::{CHASSIS, Car, FaceRef, Gearbox, PARTS, Part, WHEELS, box_extents};
@@ -58,7 +58,6 @@ pub use race::{
 pub use script::{
     Action, AnimationEvent, AnimationTarget, Controller, DriverEvent, Effect, EventList, EventRef,
     Racer, RacerKind, START_PHASE, Script, ScriptState, Scripting, Timing, TrackSound,
-    WrongWayCheck,
 };
 pub use setup::{Difficulty, NETWORK_COMPUTER_SETTINGS, Setup, curve_points};
 pub use shadow::ShadowPlacement;
@@ -66,5 +65,6 @@ pub use skid::{RIBBON_QUADS, RIBBON_VERTICES, Ribbon, RibbonState, SkidMarks, wh
 pub use smoke::{PLUME_QUADS, PLUME_VERTICES, Plume, PlumeState, TyreSmoke};
 pub use sound::CarSoundEvent;
 pub use steering::Assist;
+pub use tick::WrongWayCheck;
 pub use trail::Trail;
 pub use world::{CollisionWorld, Face, FaceShape, Sector};

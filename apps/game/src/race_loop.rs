@@ -37,6 +37,7 @@ use crate::race_start::{
 use crate::rear_view::RearView;
 use crate::session::{PLAYER, Session, ViewSwitch};
 use crate::speakers::{RaceSound, Speakers};
+use crate::track_audio::TrackSounds;
 use crate::{
     Escape, MICROS_PER_SECOND, RaceEnd, RaceMode, RaceSetup, ghosts, grid, hud, input, menus,
     net_race, race_render, race_start,
@@ -740,7 +741,7 @@ fn new_session(
     if setup.mode == RaceMode::TestDrive {
         session.start_at_once();
     }
-    if host.cli.autopilot && !session.engage_autopilot(lineup.track, difficulty) {
+    if host.cli.autopilot && !session.engage_autopilot(lineup.sim_track, difficulty) {
         log::warn!("no driving line on {}: no autopilot", lineup.track_id);
     }
 
@@ -748,7 +749,8 @@ fn new_session(
     speakers.new_race();
     if speakers.on() {
         let sounds: Vec<_> = lineup.humans.iter().map(|car| car.sounds).collect();
-        session.audio = load_audio(data, lineup.track, lineup.track_id, &sounds, lineup.rivals);
+        let places = TrackSounds::new(lineup.sim_track, session.start_sounds());
+        session.audio = load_audio(data, places, lineup.track_id, &sounds, lineup.rivals);
     }
     Ok((session, camera_views))
 }

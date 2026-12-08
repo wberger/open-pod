@@ -14,10 +14,11 @@
 //!                        no:  events ≤ frame, frame += n
 //! ```
 //!
-//! The chains run with their own [`ScriptState`]: what is drawn differs per machine, so the
-//! animations stay out of the network race's lockstep.
+//! The player keeps its own chains and [`ScriptState`], of the track it plays (the shown one):
+//! what is drawn differs per machine, so the animations stay out of the network race's lockstep,
+//! and nothing of theirs reaches the race.
 
-use open_pod_formats::track::{AnimationMotion, AnimationStart, Track, WRONG_WAY_ANIMATION};
+use open_pod_formats::track::{AnimationFrame, AnimationMotion, AnimationStart, Track};
 use open_pod_math::FixedVec3;
 
 use crate::script::{Action, AnimationEvent, AnimationTarget, Script, ScriptState};
@@ -84,10 +85,10 @@ impl Instance {
 /// The track's placed animations as they play.
 #[derive(Clone, Debug)]
 pub struct AnimationPlayer {
-    /// In list order, each list's placements in order.
+    /// By placement number ([`open_pod_formats::track::Animations::numbered`]).
     instances: Vec<Instance>,
-    /// Per list, its first instance.
-    firsts: Vec<usize>,
+    /// The chains the placements run.
+    script: Script,
     state: ScriptState,
 }
 
@@ -95,54 +96,52 @@ impl AnimationPlayer {
     /// The track's placements as the loader leaves them: those marked to start
     /// running, at frame 0.
     #[must_use]
-    pub fn new(track: &Track, script: &Script) -> Self {
+    pub fn new(track: &Track) -> Self {
+        let script = Script::new(track);
         let mut player = Self {
             instances: Vec::new(),
-            firsts: Vec::new(),
-            state: ScriptState::new(script),
+            state: ScriptState::new(&script),
+            script,
         };
         let Some(animations) = &track.animations else {
             return player;
         };
-        for (list, placements) in animations.placements.iter().enumerate() {
-            player.firsts.push(player.instances.len());
-            for placement in placements {
-                let file = &animations.files[placement.descriptor];
-                let last = file.frame_count.max(1) - 1;
-                let role = if file.file.eq_ignore_ascii_case(WRONG_WAY_ANIMATION) {
-                    Role::Sign
-                } else {
-                    Role::Track
-                };
-                let events = (placement.frame_events.iter())
-                    .map(|e| (if e.frame > last { -1 } else { e.frame }, e.event))
-                    .collect();
-                let mut instance = Instance {
-                    role,
-                    list,
-                    last,
-                    speed: placement.speed.clamp(0, FRACTION_BITS),
-                    events,
-                    play: Play::Stopped,
-                    motion: placement.motion,
-                    frame: 0,
-                    acc: 0,
-                    cursor: None,
-                    offset: FixedVec3::ZERO,
-                };
-                instance.reset();
-                if placement.start == AnimationStart::Running && role == Role::Track {
-                    instance.start();
-                }
-                player.instances.push(instance);
+        for (list, placement) in animations.numbered() {
+            let file = &animations.files[placement.descriptor];
+            let last = file.frame_count.max(1) - 1;
+            let role = if file.is_wrong_way() {
+                Role::Sign
+            } else {
+                Role::Track
+            };
+            let events = (placement.frame_events.iter())
+                .map(|e| (if e.frame > last { -1 } else { e.frame }, e.event))
+                .collect();
+            let mut instance = Instance {
+                role,
+                list,
+                last,
+                speed: placement.speed.clamp(0, FRACTION_BITS),
+                events,
+                play: Play::Stopped,
+                motion: placement.motion,
+                frame: 0,
+                acc: 0,
+                cursor: None,
+                offset: FixedVec3::ZERO,
+            };
+            instance.reset();
+            if placement.start == AnimationStart::Running && role == Role::Track {
+                instance.start();
             }
+            player.instances.push(instance);
         }
         player
     }
 
     /// The game's update after a frame of `dt` seconds: every running, unfrozen
     /// instance of the global list, and of the sectors that `runs`.
-    pub fn advance(&mut self, script: &Script, dt: f32, runs: impl Fn(usize) -> bool) {
+    pub fn advance(&mut self, dt: f32, runs: impl Fn(usize) -> bool) {
         let dt = (dt.max(0.0) * SECOND).round() as u32;
         for k in 0..self.instances.len() {
             let instance = &self.instances[k];
@@ -152,21 +151,24 @@ impl AnimationPlayer {
                 && instance.motion == AnimationMotion::Advancing
                 && listed
             {
-                self.update(script, k, dt);
+                self.update(k, dt);
             }
         }
     }
 
-    /// Placement `k` (in list order), if drawn: its frame and how far it was moved.
+    /// Placement `k` (by its number), if drawn: its frame and how far it was moved.
     #[must_use]
-    pub fn shown(&self, k: usize) -> Option<(usize, FixedVec3)> {
+    pub fn shown(&self, k: usize) -> Option<AnimationFrame> {
         let instance = self.instances.get(k)?;
         let frame = usize::try_from(instance.frame).ok()?;
-        (instance.play == Play::Running).then_some((frame, instance.offset))
+        (instance.play == Play::Running).then_some(AnimationFrame {
+            frame,
+            offset: instance.offset,
+        })
     }
 
     /// One instance's update: its frames due, its events, its end.
-    fn update(&mut self, script: &Script, k: usize, dt: u32) {
+    fn update(&mut self, k: usize, dt: u32) {
         let instance = &mut self.instances[k];
         let shift = FRACTION_BITS - instance.speed;
         instance.acc = instance.acc.wrapping_add(dt);
@@ -180,33 +182,33 @@ impl AnimationPlayer {
         if frame + frames > last {
             // The events up to the end, the stop, then those of the last frame: where a restart
             // makes it loop. That last walk's cursor is not kept.
-            self.run_events(script, k, last - 1);
+            self.run_events(k, last - 1);
             self.instances[k].play = Play::Stopped;
             if let Some(cursor) = self.instances[k].cursor {
-                self.walk(script, k, cursor, last);
+                self.walk(k, cursor, last);
             }
         } else {
-            self.run_events(script, k, frame);
+            self.run_events(k, frame);
             self.instances[k].frame += frames;
         }
     }
 
     /// The events due by `frame` from the cursor, which then points at the first not due.
-    fn run_events(&mut self, script: &Script, k: usize, frame: i32) {
+    fn run_events(&mut self, k: usize, frame: i32) {
         if let Some(cursor) = self.instances[k].cursor {
-            self.instances[k].cursor = self.walk(script, k, cursor, frame);
+            self.instances[k].cursor = self.walk(k, cursor, frame);
         }
     }
 
     /// Runs the chains from `from` on while due by `frame`; the first not due.
-    fn walk(&mut self, script: &Script, k: usize, from: usize, frame: i32) -> Option<usize> {
+    fn walk(&mut self, k: usize, from: usize, frame: i32) -> Option<usize> {
         let mut at = from;
         while let Some(&(due, event)) = self.instances[k].events.get(at) {
             if frame < due {
                 return Some(at);
             }
             if let Some(event) = event {
-                for action in script.animation_event(event, &mut self.state) {
+                for action in self.script.animation_event(event, &mut self.state) {
                     if let Action::Animation(event) = action {
                         self.apply(k, event);
                     }
@@ -251,9 +253,8 @@ impl AnimationPlayer {
         }
     }
 
-    fn target(&mut self, target: AnimationTarget) -> Option<&mut Instance> {
-        let first = *self.firsts.get(target.list)?;
-        self.instances.get_mut(first + target.index)
+    fn target(&mut self, AnimationTarget(k): AnimationTarget) -> Option<&mut Instance> {
+        self.instances.get_mut(k)
     }
 }
 
@@ -274,13 +275,12 @@ mod tests {
         data.load_track(tracks.iter().find(|t| t.id == id)?).ok()
     }
 
-    fn play(track: &Track, seconds: f32) -> (Script, AnimationPlayer) {
-        let script = Script::new(track);
-        let mut player = AnimationPlayer::new(track, &script);
+    fn play(track: &Track, seconds: f32) -> AnimationPlayer {
+        let mut player = AnimationPlayer::new(track);
         for _ in 0..(seconds / FRAME) as usize {
-            player.advance(&script, FRAME, |_| true);
+            player.advance(FRAME, |_| true);
         }
-        (script, player)
+        player
     }
 
     /// Each placement restarts itself at its last frame.
@@ -290,7 +290,7 @@ mod tests {
             eprintln!("no game data: skipped");
             return;
         };
-        let (_, player) = play(&track, 60.0);
+        let player = play(&track, 60.0);
         let track_instances = player.instances.iter().filter(|i| i.role == Role::Track);
         assert!(track_instances.clone().count() > 0);
         for (k, instance) in track_instances.enumerate() {
@@ -313,8 +313,8 @@ mod tests {
                     .eq_ignore_ascii_case("Helice.ani")
             })
             .expect("propeller");
-        assert!(play(&track, 1.0).1.shown(propeller).is_some());
-        assert!(play(&track, 2.0).1.shown(propeller).is_none());
+        assert!(play(&track, 1.0).shown(propeller).is_some());
+        assert!(play(&track, 2.0).shown(propeller).is_none());
     }
 
     /// A sector's animations stand still while it is not drawn, a frozen one while drawn.
@@ -323,22 +323,33 @@ mod tests {
         let Some(track) = load("MEGAPOL") else {
             return;
         };
-        let script = Script::new(&track);
-        let mut player = AnimationPlayer::new(&track, &script);
+        let mut player = AnimationPlayer::new(&track);
         let k = (player.instances.iter())
             .position(|i| i.list > 0 && i.play == Play::Running)
             .expect("a sector's animation");
         for _ in 0..30 {
-            player.advance(&script, FRAME, |_| false);
+            player.advance(FRAME, |_| false);
         }
-        assert_eq!(player.shown(k), Some((0, FixedVec3::ZERO)));
+        assert_eq!(
+            player.shown(k),
+            Some(AnimationFrame {
+                frame: 0,
+                offset: FixedVec3::ZERO
+            })
+        );
 
         player.instances[k].motion = AnimationMotion::Frozen;
-        player.advance(&script, 1.0, |_| true);
-        assert_eq!(player.shown(k), Some((0, FixedVec3::ZERO)));
+        player.advance(1.0, |_| true);
+        assert_eq!(
+            player.shown(k),
+            Some(AnimationFrame {
+                frame: 0,
+                offset: FixedVec3::ZERO
+            })
+        );
         player.instances[k].motion = AnimationMotion::Advancing;
-        player.advance(&script, FRAME, |_| true);
-        assert!(player.shown(k).is_some_and(|(frame, _)| frame > 0));
+        player.advance(FRAME, |_| true);
+        assert!(player.shown(k).is_some_and(|shown| shown.frame > 0));
     }
 
     /// The events a chain runs: on itself, or on a target.
@@ -347,11 +358,10 @@ mod tests {
         let Some(track) = load("MEGAPOL") else {
             return;
         };
-        let script = Script::new(&track);
-        let mut player = AnimationPlayer::new(&track, &script);
+        let mut player = AnimationPlayer::new(&track);
         // MEGAPOL's ship: the global list's second placement, after the wrong-way sign.
-        let target = AnimationTarget { list: 0, index: 1 };
-        let k = player.firsts[0] + 1;
+        let k = 1;
+        let target = AnimationTarget(k);
 
         player.apply(k, AnimationEvent::Halt(target));
         assert_eq!(player.shown(k), None);
@@ -361,11 +371,11 @@ mod tests {
         let step = FixedVec3::new(Fixed::from_int(2), Fixed::ZERO, Fixed::ZERO);
         player.apply(k, AnimationEvent::Shift(step));
         player.apply(k, AnimationEvent::Shift(step));
-        assert_eq!(player.shown(k).map(|(_, offset)| offset), Some(step + step));
+        assert_eq!(player.shown(k).map(|shown| shown.offset), Some(step + step));
 
         player.apply(k, AnimationEvent::Reinit);
         assert_eq!(player.shown(k), None);
         player.apply(k, AnimationEvent::Restart);
-        assert_eq!(player.shown(k).map(|(frame, _)| frame), Some(0));
+        assert_eq!(player.shown(k).map(|shown| shown.frame), Some(0));
     }
 }
