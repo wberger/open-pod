@@ -1,6 +1,7 @@
 # A push to main releases the workspace version: CI, then the AppImage and the Windows zip built
-# in their containers (packaging/container.sh), tagged v<version>. A version already released fails:
-# bump `version` in Cargo.toml before merging to main.
+# in their containers (packaging/container.sh), tagged v<version>, with the version's section of
+# CHANGELOG.md as notes. A version already released, or without notes, fails: bump `version` in
+# Cargo.toml and write its notes before merging to main.
 name: Release
 
 on:
@@ -27,6 +28,7 @@ jobs:
             echo "::error::$tag is released already: bump the version in Cargo.toml"
             exit 1
           fi
+          packaging/release-notes.sh "$version" >/dev/null
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   ci:
@@ -54,6 +56,8 @@ jobs:
     needs: [version, package]
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           pattern: package-*   # not CI's windows-tests
@@ -65,6 +69,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
+          packaging/release-notes.sh "${TAG#v}" > notes.md
           gh release create "$TAG" dist/* \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "open-pod ${TAG#v}" --generate-notes
+            --title "open-pod ${TAG#v}" --notes-file notes.md --generate-notes

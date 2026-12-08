@@ -1,0 +1,36 @@
+# Changelog
+
+Each release's section is its release notes on GitHub.
+
+## 1.2.0
+
+The tracks now behave as in the original: hidden shortcuts open, every track sound plays, and
+animated objects move as they should. After the finish line, a computer driver takes your car.
+The chase camera in MINE stays behind the car. The graphics options explain each style and
+preview it on three tracks. Text and the lens flare no longer show thin lines at their edges.
+
+### Tracks
+
+* The tracks' events run as in the original, in one interpreter for every event chain.
+* Hidden shortcuts open when a track reveals them; computer drivers then take them.
+* After the finish line, a computer driver drives your car on.
+* Every track sound plays: speakers, sounds at beacons, the echo a track sets for your car.
+* Animated objects follow their own events and placements.
+
+### Camera
+
+* MINE: the chase camera sat on the car, then between its wheels. A camera mode now sets the
+  height and distance a track's free restores, as in the original.
+
+### Graphics
+
+* Graphics options: captions above and below the preview name each style's look and assets.
+* The preview shows POMPEII, DOWNTOWN and VEITLAND in turn: the sky, the panorama, the lens
+  flare.
+* With anti-aliasing, the edges of letters, pictures and lens-flare sprites took the texels next
+  to them: thin lines beside letters, square outlines around the flare. They are gone.
+* German: captions and options without dashes.
+
+### Project
+
+* Issue forms for bug reports and feature requests.

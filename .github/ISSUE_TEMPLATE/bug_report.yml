@@ -14,7 +14,7 @@ body:
     attributes:
       label: open-pod version
       description: "`open-pod --version` (or `./open-pod-x86_64.AppImage --version`)"
-      placeholder: open-pod 1.1.1
+      placeholder: open-pod 1.2.0
     validations:
       required: true
 

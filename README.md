@@ -378,7 +378,8 @@ the version (`--version`), system, game data, graphics style, steps to reproduce
 
 `main` holds the releases, `develop` the next one. Branch features off `develop` and open pull
 requests against it. CI runs fmt, clippy, the tests and `cargo deny` on every push and pull
-request; a push to `main` releases the workspace version.
+request; a push to `main` releases the workspace version, with its notes from
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Licence
 
