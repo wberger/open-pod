@@ -58,7 +58,8 @@ mod options {
     /// The LAN's port (the original's IPX socket number box).
     pub(super) const PORT: usize = 14;
     /// *Port:* LINK, MODEM, the link's ports, the calls, the numbers, the addresses, the phone
-    /// book, the covers and GAME SERVICE; the original disables some and hides the rest.
+    /// book, the covers and GAME SERVICE (Gold's only); the original disables some and hides the
+    /// rest.
     pub(super) const HIDDEN: [std::ops::RangeInclusive<usize>; 3] = [1..=2, 6..=13, 15..=44];
     /// SPLIT, NETWORK, INTERNET, from the top.
     pub(super) const BUTTONS: [usize; 3] = [0, 3, 4];
@@ -191,7 +192,8 @@ impl FrontEnd {
         for variable in CONNECTION_VARIABLES {
             self.poly[variable] = 0;
         }
-        for option in options::HIDDEN.into_iter().flatten() {
+        let count = self.menu_mut(CONNECTION).options.len();
+        for option in options::HIDDEN.into_iter().flatten().filter(|&k| k < count) {
             self.set_state(option, HIDDEN);
         }
         for option in &mut self.menu_mut(CONNECTION).options {
@@ -313,5 +315,20 @@ impl FrontEnd {
             Views::Single => 1,
             Views::Split => 2,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::navigation::tests::front_end;
+
+    /// The first release's connection screen lacks Gold's last option, GAME SERVICE.
+    #[test]
+    fn the_first_release_s_connection_screen_opens() {
+        let Some(mut fe) = front_end() else { return };
+        fe.menu_mut(CONNECTION).options.pop();
+        fe.open(CONNECTION);
+        assert_eq!(fe.option(options::OK).state, DISABLED);
     }
 }
