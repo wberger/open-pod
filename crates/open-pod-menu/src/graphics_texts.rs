@@ -23,6 +23,8 @@ pub(crate) struct Words {
     pub(crate) unlimited: &'static str,
     /// Software, 3dfx, optimized.
     pub(crate) styles: [&'static str; 3],
+    /// Per style, above and below the preview: how it looks, which assets it takes.
+    pub(crate) style_captions: [[&'static str; 2]; 3],
     /// Horizontal, vertical.
     pub(crate) splits: [&'static str; 2],
     /// Portraits, models.
@@ -45,6 +47,14 @@ const ENGLISH: Words = Words {
     switch: ["On", "Off"],
     unlimited: "Unlimited",
     styles: ["Software", "3dfx", "Optimized"],
+    style_captions: [
+        ["Pixelated, plain lens flare", "Software renderer's look"],
+        ["Smooth, textured lens flare", "3dfx assets, less detail"],
+        [
+            "Smooth, textured lens flare",
+            "Software detail, 3dfx models",
+        ],
+    ],
     splits: ["Horizontal", "Vertical"],
     cars: ["Portraits", "3D models"],
 };
@@ -65,6 +75,11 @@ const FRENCH: Words = Words {
     switch: ["Oui", "Non"],
     unlimited: "Illimite",
     styles: ["Logiciel", "3dfx", "Optimise"],
+    style_captions: [
+        ["Pixelise, reflet simple", "Rendu logiciel d'origine"],
+        ["Lisse, reflet texture", "Ressources 3dfx, moins fines"],
+        ["Lisse, reflet texture", "Details logiciel, modeles 3dfx"],
+    ],
     splits: ["Horizontal", "Vertical"],
     cars: ["Portraits", "Modeles 3D"],
 };
@@ -85,6 +100,17 @@ const GERMAN: Words = Words {
     switch: ["An", "Aus"],
     unlimited: "Unbegrenzt",
     styles: ["Software", "3dfx", "Optimiert"],
+    style_captions: [
+        ["Pixelig, einfacher Linseneffekt", "Software-Renderer-Optik"],
+        [
+            "Glatt, texturierter Linseneffekt",
+            "3dfx-Daten, weniger Details",
+        ],
+        [
+            "Glatt, texturierter Linseneffekt",
+            "Software-Details, 3dfx-Modelle",
+        ],
+    ],
     splits: ["Horizontal", "Vertikal"],
     cars: ["Bilder", "3D-Modelle"],
 };
@@ -105,6 +131,17 @@ const SPANISH: Words = Words {
     switch: ["Si", "No"],
     unlimited: "Ilimitado",
     styles: ["Software", "3dfx", "Optimizado"],
+    style_captions: [
+        ["Pixelado, destello simple", "Aspecto del render software"],
+        [
+            "Suave, destello con textura",
+            "Recursos 3dfx, menos detalle",
+        ],
+        [
+            "Suave, destello con textura",
+            "Detalle software, modelos 3dfx",
+        ],
+    ],
     splits: ["Horizontal", "Vertical"],
     cars: ["Imagenes", "Modelos 3D"],
 };
@@ -125,6 +162,17 @@ const ITALIAN: Words = Words {
     switch: ["Si", "No"],
     unlimited: "Illimitato",
     styles: ["Software", "3dfx", "Ottimizzato"],
+    style_captions: [
+        ["Pixelato, riflesso semplice", "Aspetto del render software"],
+        [
+            "Morbido, riflesso con texture",
+            "Risorse 3dfx, meno dettagli",
+        ],
+        [
+            "Morbido, riflesso con texture",
+            "Dettagli software, modelli 3dfx",
+        ],
+    ],
     splits: ["Orizzontale", "Verticale"],
     cars: ["Immagini", "Modelli 3D"],
 };
@@ -157,11 +205,12 @@ impl Words {
     }
 
     pub(crate) const fn style(&self, style: Style) -> &'static str {
-        self.styles[match style {
-            Style::Software => 0,
-            Style::Voodoo => 1,
-            Style::Optimized => 2,
-        }]
+        self.styles[style_index(style)]
+    }
+
+    /// The lines above and below the preview of `style`.
+    pub(crate) const fn style_caption(&self, style: Style) -> [&'static str; 2] {
+        self.style_captions[style_index(style)]
     }
 
     pub(crate) const fn split(&self, split: Split) -> &'static str {
@@ -176,6 +225,15 @@ impl Words {
             CarView::Portrait => 0,
             CarView::Model => 1,
         }]
+    }
+}
+
+/// A style's place in [`Words::styles`] and [`Words::style_captions`].
+const fn style_index(style: Style) -> usize {
+    match style {
+        Style::Software => 0,
+        Style::Voodoo => 1,
+        Style::Optimized => 2,
     }
 }
 

@@ -139,6 +139,10 @@ pub(crate) fn sliced(id: i32, slices: &Slices, frame: &Frame) -> [SpriteDraw; 3]
 /// The menu font of the rows' and values' words, at half size.
 const TEXT_FONT: u8 = 2;
 const HALF: u8 = 1;
+/// The style's captions: the rows' font, at half size, centred on lines this far off the
+/// preview.
+const CAPTION_FONT: FontId = FontId(TEXT_FONT as usize);
+const CAPTION_GAP: i32 = 14;
 /// The headings' font and band: the track menu's title's (font 0, 40–80).
 const HEADING_FONT: FontId = FontId(0);
 const HEADING_BAND: (i32, i32) = (40, 80);
@@ -595,7 +599,7 @@ impl FrontEnd {
         self.settings.graphics.cars == CarView::Model
     }
 
-    /// The graphics screen's plates under its values, and its title.
+    /// The graphics screen's plates under its values; its title and the style's captions.
     pub(crate) fn graphics_extras(&self, menu: i32) -> (Vec<SpriteDraw>, Vec<TextDraw>) {
         if menu != GRAPHICS {
             return (Vec::new(), Vec::new());
@@ -606,8 +610,34 @@ impl FrontEnd {
                 sliced(BORROWED + OPTIONS_SCREEN, &FIELD, &frame)
             })
             .collect();
-        let title = graphics_texts::words(self.settings.language).graphics;
-        (plates, self.heading(title))
+        let words = graphics_texts::words(self.settings.language);
+        let mut texts = self.heading(words.graphics);
+        texts.extend(self.style_captions(words));
+        (plates, texts)
+    }
+
+    /// The previewed style's captions: its look above the preview, its assets below.
+    fn style_captions(&self, words: &Words) -> Vec<TextDraw> {
+        let [above, below] = words.style_caption(self.graphics.editing.style);
+        let lines = [
+            (above, PREVIEW.top - CAPTION_GAP),
+            (below, PREVIEW.bottom + CAPTION_GAP),
+        ];
+        let font = self.fonts.get(CAPTION_FONT);
+        let centre = i32::midpoint(PREVIEW.left, PREVIEW.right);
+        lines
+            .into_iter()
+            .map(|(text, y)| {
+                let (width, _) = font.measure(text.as_bytes(), TextSize::Half);
+                TextDraw {
+                    font: CAPTION_FONT,
+                    size: TextSize::Half,
+                    x: centre - width / 2,
+                    y,
+                    text: text.to_owned(),
+                }
+            })
+            .collect()
     }
 
     /// A port screen's heading: the track menu's title's size, at ¾ of the buttons' inset,
@@ -741,6 +771,43 @@ mod tests {
         let heading: String = letters.iter().map(|t| t.text.as_str()).collect();
         assert_eq!(heading, "Graphics");
         assert_eq!(letters[0].x, 76);
+    }
+
+    /// The style's captions: its look above the preview, its assets below, centred.
+    #[test]
+    fn the_style_is_explained_around_the_preview() {
+        let Some(mut fe) = front_end() else {
+            return;
+        };
+        open(&mut fe);
+        click(&mut fe, STYLE * PER_ROW + LESS_OPTION);
+        assert_eq!(value(&fe, STYLE), "3dfx");
+        let frame = fe.frame();
+        let line = |text: &str| {
+            let found = frame.texts.iter().find(|t| t.text == text);
+            found.map(|t| (t.y, t.x)).expect(text)
+        };
+        let (above, x) = line("Smooth, textured lens flare");
+        let (below, _) = line("3dfx assets, less detail");
+        assert!(above < PREVIEW.top && below > PREVIEW.bottom);
+        assert!(x > PREVIEW.left && x < i32::midpoint(PREVIEW.left, PREVIEW.right));
+    }
+
+    /// Every caption, in every language, fits the preview's width.
+    #[test]
+    fn every_caption_fits_the_preview() {
+        let Some(fe) = front_end() else {
+            return;
+        };
+        let font = fe.fonts.get(CAPTION_FONT);
+        for language in open_pod_data::Language::ALL {
+            for style in Style::ALL {
+                for caption in graphics_texts::words(language).style_caption(style) {
+                    let (width, _) = font.measure(caption.as_bytes(), TextSize::Half);
+                    assert!(width <= PREVIEW.right - PREVIEW.left, "{caption}: {width}");
+                }
+            }
+        }
     }
 
     /// BACK and Escape drop the changes.
