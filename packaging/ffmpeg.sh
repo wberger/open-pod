@@ -33,7 +33,7 @@ build_ffmpeg() {
     (
         cd "$out/ffmpeg-$FFMPEG_VERSION"
         ./configure --prefix="$out/ffmpeg" "${FFMPEG_CONFIGURE[@]}"
-        make -j"$(nproc)"
+        make -j"$(getconf _NPROCESSORS_ONLN)"   # nproc: not on macOS
         make install
     )
 }
