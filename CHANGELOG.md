@@ -2,6 +2,22 @@
 
 Each release's section is its release notes on GitHub.
 
+## 1.2.1
+
+POD's first release, with 16 tracks, now plays: it stopped after the intro. Without a language
+set, the game takes the system's.
+
+### First release
+
+* Its menus load: their headers are shorter than the Gold edition's.
+* The multiplayer screen opens: it lacks Gold's GAME SERVICE button.
+* Car lists saved with the Gold edition, naming cars the first release lacks, give way to the
+  shipped ones.
+
+### Language
+
+* Without a language set, the system's, else English, else the first one installed.
+
 ## 1.2.0
 
 The tracks now behave as in the original: hidden shortcuts open, every track sound plays, and
