@@ -468,14 +468,28 @@ impl<S: AssetSource> GameData<S> {
         Ok(())
     }
 
-    /// A car list of the save folder, else of `DATA`.
+    /// A car list of the save folder, else of `DATA`. A saved list naming a car `DATA` lacks, as
+    /// one saved with another edition, gives way to the shipped.
     fn car_list(&self, path: &str) -> Result<Vec<CarListEntry>, DataError> {
         match self.saves().read(path) {
             Ok(data) => {
-                open_pod_formats::car_list::parse(&data).map_err(|source| DataError::Format {
-                    path: path.to_owned(),
-                    source,
-                })
+                let saved = open_pod_formats::car_list::parse(&data).map_err(|source| {
+                    DataError::Format {
+                        path: path.to_owned(),
+                        source,
+                    }
+                })?;
+                let installed = self.installed_cars()?;
+                match saved.iter().find(|car| !installed.contains(&car.file)) {
+                    None => Ok(saved),
+                    Some(missing) => {
+                        log::warn!(
+                            "saved {path}: car {} not installed; as shipped",
+                            missing.file
+                        );
+                        self.parse(path, open_pod_formats::car_list::parse)
+                    }
+                }
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 self.parse(path, open_pod_formats::car_list::parse)
@@ -485,6 +499,15 @@ impl<S: AssetSource> GameData<S> {
                 source,
             }),
         }
+    }
+
+    /// The cars with a file in either variant, by upper-case stem.
+    fn installed_cars(&self) -> Result<Vec<String>, DataError> {
+        let mut cars = Vec::new();
+        for variant in [AssetVariant::Software, AssetVariant::Voodoo] {
+            cars.extend(self.stems(CAR_DIR, &suffix(CAR_EXTENSION, variant))?);
+        }
+        Ok(cars)
     }
 
     /// A car's saved setups, by the car's file name; five empty slots without a file.
@@ -885,6 +908,8 @@ mod tests {
         source.insert(RACE_CARS, list(&[&gamma]));
         source.insert(BONUS_CARS, list(&[&jaero]));
         source.insert(FACTORY_CARS, list(&[&gamma]));
+        source.insert("BINARY/VOITURES/GAMMA.BV4", Vec::new());
+        source.insert("BINARY/VOITURES/JAERO.BV3", Vec::new());
         let data = GameData::new(source).with_saves(DirSource::new(&root));
         assert_eq!(data.race_car_list().unwrap(), std::slice::from_ref(&gamma));
 
@@ -894,6 +919,30 @@ mod tests {
         assert_eq!(data.race_car_list().unwrap(), [jaero]);
         assert_eq!(data.bonus_car_list().unwrap(), std::slice::from_ref(&gamma));
         assert_eq!(data.factory_car_list().unwrap(), [gamma]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A save from another edition, naming cars this data lacks (Gold's bonus cars in the first
+    /// release): the shipped lists apply.
+    #[test]
+    fn saved_car_lists_with_missing_cars_give_way_to_the_shipped() {
+        let root = std::env::temp_dir().join(format!("pod-car-lists-gold-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let gamma = CarListEntry::new("GAMMA", "gamma");
+        let shane = CarListEntry::new("Shane", "Shane");
+        let mut source = crate::MemorySource::new();
+        source.insert(
+            RACE_CARS,
+            open_pod_formats::car_list::to_bytes(std::slice::from_ref(&gamma)),
+        );
+        source.insert(BONUS_CARS, open_pod_formats::car_list::to_bytes(&[]));
+        source.insert("BINARY/VOITURES/GAMMA.BV4", Vec::new());
+        let data = GameData::new(source).with_saves(DirSource::new(&root));
+        data.save_car_lists(std::slice::from_ref(&shane), std::slice::from_ref(&shane))
+            .unwrap();
+
+        assert_eq!(data.race_car_list().unwrap(), [gamma]);
+        assert_eq!(data.bonus_car_list().unwrap(), []);
         std::fs::remove_dir_all(root).unwrap();
     }
 
