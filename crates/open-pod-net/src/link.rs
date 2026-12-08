@@ -230,13 +230,15 @@ mod tests {
         assert_eq!(link.local_addr().expect("addr").port(), taken);
     }
 
-    /// A ping comes back with the round trip, and the other clock: made 50 ms later, it is
-    /// 50 ms behind.
+    /// A ping comes back with the round trip, and the other clock: made later, it is behind by
+    /// the time between, as measured on ours (a loaded machine oversleeps).
     #[test]
     fn a_ping_measures_the_round_trip_and_the_clock() {
         let mut a = Link::bind(LOOPBACK).expect("bind");
         sleep(Duration::from_millis(50));
+        let before = a.now() as i64;
         let mut b = Link::bind(LOOPBACK).expect("bind");
+        let after = a.now() as i64;
         let to_b = b.local_addr().expect("addr");
 
         a.ping(to_b).expect("ping");
@@ -247,8 +249,13 @@ mod tests {
         let peer = a.peer(to_b).expect("peer");
         assert!(peer.rtt.expect("rtt") < 100_000, "{peer:?}");
         assert_eq!(peer.latest_rtt, peer.rtt);
+        // Off by at most half the round trip.
         let offset = peer.offset.expect("offset");
-        assert!((-70_000..=-40_000).contains(&offset), "{offset}");
+        let error = peer.rtt.expect("rtt") as i64;
+        assert!(
+            (-after - error..=-before + error).contains(&offset),
+            "{offset} not in -{after}..=-{before} ± {error}"
+        );
         // B heard A's ping.
         assert!(b.peer(a.local_addr().expect("addr")).is_some());
     }
