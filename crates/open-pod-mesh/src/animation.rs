@@ -1,22 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Playback of the track animations (§8.4).
-//!
-//! An animation plays once and stops; the game no longer draws a stopped one. A `Relance Anim`
-//! event at a frame within it restarts it there, which makes every shipped animation loop but
-//! ROAD70's propeller (design decision D20).
+//! The track animations' parts and their poses. Which frame each placement shows, and
+//! whether it is drawn, is up to the game's playback (`open_pod_physics::AnimationPlayer`).
 
 use glam::Mat4;
+use open_pod_math::FixedVec3;
 
-use crate::TriMesh;
-
-/// How an animation plays.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Playback {
-    /// Restarted at its last frame (`Relance Anim`).
-    Loop,
-    /// Played once, then no longer drawn.
-    Once,
-}
+use crate::{TriMesh, coords};
 
 /// One animated object of a placed `.ani` animation.
 #[derive(Clone, Debug, PartialEq)]
@@ -27,67 +16,21 @@ pub struct AnimatedObject {
     pub mesh: TriMesh,
     /// World transform per animation frame.
     pub poses: Vec<Mat4>,
-    /// Playback rate: `2^speed` frames per second.
-    pub frames_per_second: f32,
-    /// Looping or once.
-    pub playback: Playback,
+    /// Its placement, counted over all lists in order, the wrong-way sign's included.
+    pub placement: usize,
     /// The sector it is drawn with; `None` for the global list, drawn regardless.
     pub sector: Option<usize>,
 }
 
 impl AnimatedObject {
-    /// The animation frame shown `seconds` after the start; `None` once a single play is over.
-    pub fn frame_at(&self, seconds: f32) -> Option<usize> {
-        let frame = (seconds.max(0.0) * self.frames_per_second) as usize;
-        match self.playback {
-            Playback::Loop => frame.checked_rem(self.poses.len()),
-            Playback::Once => (frame < self.poses.len()).then_some(frame),
-        }
-    }
-
-    /// The world transform `seconds` after the start; `None` once it is no longer drawn.
-    pub fn pose_at(&self, seconds: f32) -> Option<Mat4> {
-        self.frame_at(seconds)
-            .and_then(|frame| self.poses.get(frame).copied())
-    }
-}
-
-/// Each animated object's play time. The game advances the global list every frame and a sector's
-/// animations only while it draws that sector, so an animation that plays once is seen when the car
-/// first gets there.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct AnimationClock {
-    seconds: Vec<f32>,
-}
-
-impl AnimationClock {
-    /// All of `objects` at their start.
+    /// The world transform at `frame` (the last past the end), its placement moved by `offset`.
     #[must_use]
-    pub fn new(objects: usize) -> Self {
-        Self::uniform(objects, 0.0)
-    }
-
-    /// All of `objects` at the same time: a view without sectors.
-    #[must_use]
-    pub fn uniform(objects: usize, seconds: f32) -> Self {
-        Self {
-            seconds: vec![seconds; objects],
-        }
-    }
-
-    /// Advances by `dt` every object whose sector `runs`, and those without one.
-    pub fn advance(&mut self, objects: &[AnimatedObject], dt: f32, runs: impl Fn(usize) -> bool) {
-        for (seconds, object) in self.seconds.iter_mut().zip(objects) {
-            if object.sector.is_none_or(&runs) {
-                *seconds += dt;
-            }
-        }
-    }
-
-    /// Object `k`'s play time.
-    #[must_use]
-    pub fn seconds(&self, k: usize) -> f32 {
-        self.seconds.get(k).copied().unwrap_or_default()
+    pub fn pose(&self, frame: usize, offset: FixedVec3) -> Mat4 {
+        let pose = (self.poses.get(frame))
+            .or(self.poses.last())
+            .copied()
+            .unwrap_or(Mat4::IDENTITY);
+        Mat4::from_translation(coords::to_render(offset)) * pose
     }
 }
 
@@ -136,54 +79,25 @@ mod tests {
 
     use super::*;
 
+    /// A moved placement carries its parts along; past the end the last pose stays.
     #[test]
-    fn objects_loop_at_their_frame_rate() {
-        let object = object(Playback::Loop);
-        assert_eq!(object.frame_at(0.0), Some(0));
-        assert_eq!(object.frame_at(2.0 / 32.0 + 0.001), Some(2));
-        assert_eq!(object.frame_at(5.0 / 32.0 + 0.001), Some(1));
-        assert_eq!(object.pose_at(3.0 / 32.0 + 0.001).unwrap().w_axis.x, 3.0);
-    }
+    fn poses_follow_frame_and_offset() {
+        use open_pod_math::Fixed;
 
-    /// Without a restart within its frames the game stops it at its end and no longer draws it.
-    #[test]
-    fn objects_that_play_once_vanish_at_their_end() {
-        let object = object(Playback::Once);
-        assert_eq!(object.frame_at(3.0 / 32.0 + 0.001), Some(3));
-        assert_eq!(object.frame_at(4.0 / 32.0 + 0.001), None);
-        assert_eq!(object.pose_at(9.0), None);
-    }
-
-    /// The game advances a sector's animations only while it draws that sector; the global list
-    /// always.
-    #[test]
-    fn animations_run_only_while_their_sector_is_drawn() {
-        let objects = [
-            AnimatedObject {
-                sector: Some(3),
-                ..object(Playback::Once)
-            },
-            object(Playback::Once),
-        ];
-        let mut clock = AnimationClock::new(objects.len());
-        clock.advance(&objects, 0.5, |sector| sector != 3);
-        clock.advance(&objects, 0.25, |_| true);
-        assert_eq!(clock.seconds(0), 0.25);
-        assert_eq!(clock.seconds(1), 0.75);
-        assert_eq!(AnimationClock::uniform(2, 4.0).seconds(1), 4.0);
-    }
-
-    fn object(playback: Playback) -> AnimatedObject {
-        AnimatedObject {
+        let object = AnimatedObject {
             atlas: 0,
             mesh: TriMesh::default(),
             poses: (0..4)
                 .map(|i| Mat4::from_translation(Vec3::X * i as f32))
                 .collect(),
-            frames_per_second: 32.0,
-            playback,
+            placement: 0,
             sector: None,
-        }
+        };
+        assert_eq!(object.pose(2, FixedVec3::ZERO).w_axis.x, 2.0);
+        assert_eq!(object.pose(9, FixedVec3::ZERO).w_axis.x, 3.0);
+        let up = FixedVec3::new(Fixed::ZERO, Fixed::ZERO, Fixed::from_int(5));
+        // POD's Z is the renderer's Y.
+        assert_eq!(object.pose(1, up).w_axis.y, 5.0);
     }
 
     #[test]

@@ -6,7 +6,8 @@ use open_pod_data::{DirSource, GameData, locate_data_dir};
 use open_pod_formats::AssetVariant;
 use open_pod_physics::{
     AiDriver, AiShared, AiTrack, Car, CollisionWorld, CrossingDirection, DamageMode, Difficulty,
-    Hull, Input, RaceView, Setup, Standing, TICK_DT, box_extents, collide_all,
+    Hull, Input, RaceView, Script, ScriptState, Scripting, Setup, Standing, TICK_DT, box_extents,
+    collide_all,
 };
 
 /// Two minutes of racing.
@@ -71,6 +72,8 @@ fn a_computer_driver_out_accelerates_a_human_in_the_same_car() {
     let mut driver = AiDriver::new(competitor, &grid[computer], &lines, world.graph.as_ref());
     let standings = [Standing { rank: 1, lap: 0 }, Standing { rank: 2, lap: 0 }];
     let mut shared = AiShared::default();
+    let script = Script::new(&track);
+    let mut state = ScriptState::new(&script);
     for _ in 0..4 * 60 {
         let race = RaceView {
             world: &world,
@@ -82,7 +85,14 @@ fn a_computer_driver_out_accelerates_a_human_in_the_same_car() {
             difficulty,
             laps: 3,
         };
-        driver.drive(computer, &mut grid, &race, &mut shared, TICK_DT);
+        driver.drive(
+            computer,
+            &mut grid,
+            &race,
+            &mut shared,
+            &mut scripting(&script, &mut state),
+            TICK_DT,
+        );
         grid[human].tick(Input(Input::ACCELERATE), &world, TICK_DT);
     }
 
@@ -132,6 +142,8 @@ fn a_driver_held_through_the_countdown_drives_off_forward() {
     let mut driver = AiDriver::new(competitor, &grid[0], &lines, world.graph.as_ref());
     let standings = [Standing { rank: 1, lap: 0 }];
     let mut shared = AiShared::default();
+    let script = Script::new(&track);
+    let mut state = ScriptState::new(&script);
     let start = grid[0].pos;
 
     for tick in 0..COUNTDOWN + 2 * 60 {
@@ -148,7 +160,14 @@ fn a_driver_held_through_the_countdown_drives_off_forward() {
             difficulty,
             laps: 3,
         };
-        driver.drive(0, &mut grid, &race, &mut shared, TICK_DT);
+        driver.drive(
+            0,
+            &mut grid,
+            &race,
+            &mut shared,
+            &mut scripting(&script, &mut state),
+            TICK_DT,
+        );
     }
 
     let along = (grid[0].pos - start).dot(slot.forward).to_f32();
@@ -211,6 +230,8 @@ fn race_a_grid(track_id: &str, ticks: u32, laps: usize) {
         })
         .collect();
     let mut shared = AiShared::default();
+    let script = Script::new(&track);
+    let mut state = ScriptState::new(&script);
     let line = track
         .forward
         .beacons
@@ -230,7 +251,14 @@ fn race_a_grid(track_id: &str, ticks: u32, laps: usize) {
         };
         grid[PLAYER].tick(Input(0), &world, TICK_DT);
         for (k, driver) in drivers.iter_mut().enumerate() {
-            driver.drive(k + 1, &mut grid, &race, &mut shared, TICK_DT);
+            driver.drive(
+                k + 1,
+                &mut grid,
+                &race,
+                &mut shared,
+                &mut scripting(&script, &mut state),
+                TICK_DT,
+            );
         }
         collide_all(&mut grid, &world, TICK_DT);
         for (count, car) in crossed_line.iter_mut().zip(&grid) {
@@ -246,4 +274,8 @@ fn race_a_grid(track_id: &str, ticks: u32, laps: usize) {
     for (car, &count) in crossed_line.iter().enumerate().skip(1) {
         assert!(count > laps, "car {car}: {crossed_line:?}");
     }
+}
+
+fn scripting<'a>(script: &'a Script, state: &'a mut ScriptState) -> Scripting<'a> {
+    Scripting { script, state }
 }

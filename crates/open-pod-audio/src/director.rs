@@ -56,6 +56,17 @@ pub enum SourceId {
     Speaker(usize),
     /// The screen: sounds without a position, such as the countdown (sources 1 and 2).
     Screen,
+    /// The track's beacons: `Son Source` (source 4).
+    Beacon,
+    /// The track's sounds without a position: `Son Statique` (source 5).
+    Static,
+}
+
+impl SourceId {
+    /// Heard without a position: centred, at full volume.
+    fn placeless(self) -> bool {
+        matches!(self, Self::Screen | Self::Static)
+    }
 }
 
 /// What the music should do: the CD sequence played or stopped.
@@ -234,7 +245,7 @@ impl Director {
                     return;
                 }
                 let id = self.new_voice();
-                let params = if spatial && from != SourceId::Screen {
+                let params = if spatial && !from.placeless() {
                     voice_params(&sample, source, listeners, 1.0, 1.0)
                 } else {
                     let (left, right) = stereo_gains(MAX_EVENT_VOLUME * sample.volume, PAN_MIDDLE);
@@ -251,7 +262,7 @@ impl Director {
                     params,
                 });
                 if stoppable || dynamic {
-                    let follows = spatial && dynamic;
+                    let follows = spatial && dynamic && !from.placeless();
                     self.tracked.insert(
                         (from, event),
                         Tracked {

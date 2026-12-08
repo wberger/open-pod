@@ -14,7 +14,8 @@ pub(crate) struct Rival {
     pub(crate) roll: [f32; WHEELS],
     /// The last two ticks, as for the player's car.
     pub(crate) pose: (CarPose, CarPose),
-    /// How many of the tick's crossings its driver has answered: a collision's push can add more.
+    /// How many of the tick's crossing effects its driver has answered: a collision's push can add
+    /// more.
     pub(crate) answered: usize,
 }
 

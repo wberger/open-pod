@@ -2,10 +2,10 @@
 use open_pod_audio::{Command, Director, Listener, Music, Source, SourceId};
 use open_pod_formats::car::{CarSound, CarSounds};
 use open_pod_formats::sound::SoundBank;
-use open_pod_physics::{Camera, CameraMode, Car, CarSoundEvent};
+use open_pod_physics::{Action, Camera, CameraMode, Car, CarSoundEvent, TrackSound};
 
 use crate::countdown::{self, Beat};
-use crate::track_audio::{ScriptSound, TrackSounds};
+use crate::track_audio::TrackSounds;
 
 /// The sounds of a race: the cars, and what the track's scripts play.
 pub(crate) struct RaceAudio {
@@ -15,6 +15,8 @@ pub(crate) struct RaceAudio {
     /// The computer drivers' cars' sounds, by rival.
     rivals: Vec<CarSounds>,
     track: TrackSounds,
+    /// Where the beacons' sounds play: the last `Son Source`'s beacon.
+    beacon: [f32; 3],
     started: bool,
 }
 
@@ -35,6 +37,7 @@ impl RaceAudio {
             humans: Vec::new(),
             rivals: Vec::new(),
             track,
+            beacon: [0.0; 3],
             started: false,
         };
         audio.add_human(sounds);
@@ -58,9 +61,15 @@ impl RaceAudio {
     }
 
     /// A tick's sounds of the humans' cars and the rivals', each heard from the nearest view's
-    /// camera (`views`: its car and camera). The engines and the track's sounds start up with
-    /// the first tick.
-    pub(crate) fn update(&mut self, humans: &[Car], views: &[(&Car, &Camera)], rivals: &[Car]) {
+    /// camera (`views`: its car and camera). The engines and the sounds of the race's start phase
+    /// (`start`) start up with the first tick.
+    pub(crate) fn update(
+        &mut self,
+        humans: &[Car],
+        views: &[(&Car, &Camera)],
+        rivals: &[Car],
+        start: &[TrackSound],
+    ) {
         let listeners: Vec<Listener> = (views.iter())
             .map(|&(car, camera)| listener(car, camera))
             .collect();
@@ -74,8 +83,8 @@ impl RaceAudio {
             for (from, car) in Self::cars(humans, rivals) {
                 self.director.start_engine(from, source(car), listeners);
             }
-            for sound in self.track.start.clone() {
-                self.script(sound, SourceId::Car(0), source(first), listeners);
+            for &sound in start {
+                self.script(sound, None, humans, listeners);
             }
         }
         for (from, car) in Self::cars(humans, rivals) {
@@ -88,9 +97,13 @@ impl RaceAudio {
                 self.director
                     .play(REPAIR_SOUND, from, source(car), listeners);
             }
-            for &crossing in &car.crossings {
-                for sound in self.track.of(crossing).to_vec() {
-                    self.script(sound, from, source(car), listeners);
+            for effect in &car.effects {
+                if let Action::Sound(sound) = effect.action {
+                    let crossed = Crossed {
+                        human,
+                        beacon: effect.crossing.beacon,
+                    };
+                    self.script(sound, Some(crossed), humans, listeners);
                 }
             }
         }
@@ -98,13 +111,18 @@ impl RaceAudio {
             self.director.update_engine(from, source(car), listeners);
         }
 
-        let track = &self.track;
+        let (track, beacon) = (&self.track, self.beacon);
         self.director.update_sounds(
             |from| match from {
                 SourceId::Car(k) => humans.get(k).map_or_else(Source::default, source),
                 SourceId::Rival(k) => rivals.get(k).map_or_else(Source::default, source),
                 SourceId::Screen => source(first),
                 SourceId::Speaker(index) => speaker_source(track, index),
+                SourceId::Beacon => Source {
+                    position: beacon,
+                    ..Source::default()
+                },
+                SourceId::Static => Source::default(),
             },
             listeners,
         );
@@ -131,7 +149,7 @@ impl RaceAudio {
         let sounds = match from {
             SourceId::Rival(k) => &self.rivals[k],
             SourceId::Car(k) => &self.humans[k],
-            SourceId::Speaker(_) | SourceId::Screen => return,
+            SourceId::Speaker(_) | SourceId::Screen | SourceId::Beacon | SourceId::Static => return,
         };
         let events: Vec<u16> = car
             .sound_events
@@ -154,23 +172,55 @@ impl RaceAudio {
         }
     }
 
-    /// A track script's sound; a car's effect plays from the car `from` that crossed.
-    fn script(&mut self, sound: ScriptSound, from: SourceId, car: Source, listeners: &[Listener]) {
+    /// A track script's sound. A car's effect plays from the car of the human whose crossing ran
+    /// it, else from the first human's.
+    fn script(
+        &mut self,
+        sound: TrackSound,
+        crossed: Option<Crossed>,
+        humans: &[Car],
+        listeners: &[Listener],
+    ) {
+        let human = crossed.map_or(0, |c| c.human);
+        let on_car = |k: usize| {
+            (
+                SourceId::Car(k),
+                humans.get(k).map_or_else(Source::default, source),
+            )
+        };
         match sound {
-            ScriptSound::Speaker(index) => {
+            TrackSound::Speaker(index) => {
                 let Some(speaker) = self.track.speaker(index) else {
                     return;
                 };
-                let speaker_id = SourceId::Speaker(index);
                 let source = speaker_source(&self.track, index);
+                (self.director).play(speaker.sound.0, SourceId::Speaker(index), source, listeners);
+            }
+            TrackSound::StopSpeaker(index) => self.director.stop_source(SourceId::Speaker(index)),
+            TrackSound::AtBeacon(event) => {
+                self.beacon = self.track.beacon(crossed.map_or(0, |c| c.beacon));
+                let place = Source {
+                    position: self.beacon,
+                    ..Source::default()
+                };
                 self.director
-                    .play(speaker.sound.0, speaker_id, source, listeners);
+                    .play(event, SourceId::Beacon, place, listeners);
             }
-            ScriptSound::StopSpeaker(index) => {
-                self.director.stop_source(SourceId::Speaker(index));
+            TrackSound::Static(event) => {
+                let screen = [Listener::default()];
+                (self.director).play(event, SourceId::Static, Source::default(), &screen);
             }
-            ScriptSound::CarEffect(event) => {
+            TrackSound::StopBeacon => self.director.stop_source(SourceId::Beacon),
+            TrackSound::StopStatic => self.director.stop_source(SourceId::Static),
+            TrackSound::CarEffect(event) => {
+                let (from, car) = on_car(human);
                 self.director.play(event, from, car, listeners);
+            }
+            TrackSound::AllCarsEffect(event) => {
+                for k in 0..humans.len() {
+                    let (from, car) = on_car(k);
+                    self.director.play(event, from, car, listeners);
+                }
             }
         }
     }
@@ -193,6 +243,13 @@ impl RaceAudio {
     pub(crate) fn take_music(&mut self) -> Option<Music> {
         self.director.take_music()
     }
+}
+
+/// The human whose crossing ran a sound event, and the beacon.
+#[derive(Clone, Copy)]
+struct Crossed {
+    human: usize,
+    beacon: usize,
 }
 
 /// A speaker stands still.
@@ -302,6 +359,7 @@ mod tests {
         let grid = track.forward.grid.first()?;
         let (position, forward) = start.unwrap_or((grid.position, grid.forward));
         let mut session = Session::new(car, world, position, forward, start_mode);
+        session.set_script(&track);
         let fixed = data.load_sound_bank(open_pod_data::FIXED_SOUNDS).ok()?;
         let track_bank = data.load_sound_bank("BELTANE").ok()?;
         let mut audio = RaceAudio::new(&fixed, Some(&track_bank), sounds, TrackSounds::new(&track));

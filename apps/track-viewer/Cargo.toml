@@ -17,6 +17,7 @@ open-pod-data.workspace = true
 open-pod-formats.workspace = true
 open-pod-math.workspace = true
 open-pod-mesh.workspace = true
+open-pod-physics.workspace = true
 open-pod-render.workspace = true
 raylib.workspace = true
 

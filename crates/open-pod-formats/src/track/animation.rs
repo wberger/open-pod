@@ -65,6 +65,10 @@ pub struct AnimationFile {
 pub struct AnimationPlacement {
     /// Index into [`Animations::files`].
     pub descriptor: usize,
+    /// Whether it plays from the start of the race or waits for a `Lance Anim`.
+    pub start: AnimationStart,
+    /// Whether it advances; `Fige Anim` and `Bloque Anim` freeze it, `Lance Anim` frees it.
+    pub motion: AnimationMotion,
     /// Playback speed: `2^speed` frames per second.
     pub speed: i32,
     /// Set for the wrong-way sign (drawn in front of everything).
@@ -75,6 +79,24 @@ pub struct AnimationPlacement {
     pub position: FixedVec3,
     /// Orientation (rows are the axes).
     pub rotation: FixedMat3,
+}
+
+/// How a placed animation begins the race.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnimationStart {
+    /// Playing.
+    Running,
+    /// Stopped until a `Lance Anim` starts it.
+    Waiting,
+}
+
+/// Whether a placed animation's frames advance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnimationMotion {
+    /// Its frames advance.
+    Advancing,
+    /// It stands at its frame.
+    Frozen,
 }
 
 /// An event an animation runs when it reaches a frame.
@@ -90,6 +112,8 @@ pub struct FrameEvent {
 /// Animated objects of a track (`.anc`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Animations {
+    /// The file's name, which the events that start, freeze and stop animations name too.
+    pub name: String,
     /// The events the placements run at frames.
     pub events: Vec<TrackEvent>,
     /// The animation files.
@@ -99,8 +123,13 @@ pub struct Animations {
 }
 
 impl Animations {
-    /// Parses the animations after their file name; `sectors` is the route's sector count.
-    pub(super) fn parse(r: &mut Reader<'_>, sectors: usize, variant: AssetVariant) -> Result<Self> {
+    /// Parses the animations of file `name`; `sectors` is the route's sector count.
+    pub(super) fn parse(
+        r: &mut Reader<'_>,
+        name: String,
+        sectors: usize,
+        variant: AssetVariant,
+    ) -> Result<Self> {
         let events = parse_event_list(r)?;
         let count = r.count(4)?;
         let files = (0..count)
@@ -134,6 +163,7 @@ impl Animations {
             })
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
+            name,
             events,
             files,
             placements,
@@ -209,8 +239,16 @@ fn parse_placement(r: &mut Reader<'_>, files: usize) -> Result<AnimationPlacemen
         .ok()
         .filter(|&d| d < files)
         .ok_or_else(|| FormatError::invalid("animation descriptor", raw))?;
-    let _trigger = r.i32()?;
-    let _frozen = r.i32()?;
+    let start = if r.i32()? == 0 {
+        AnimationStart::Running
+    } else {
+        AnimationStart::Waiting
+    };
+    let motion = if r.i32()? == 0 {
+        AnimationMotion::Advancing
+    } else {
+        AnimationMotion::Frozen
+    };
     let fixed = r.i32()? != 0;
     let speed = r.i32()?;
     let events = r.count(8)?;
@@ -224,6 +262,8 @@ fn parse_placement(r: &mut Reader<'_>, files: usize) -> Result<AnimationPlacemen
         .collect::<Result<Vec<_>>>()?;
     Ok(AnimationPlacement {
         descriptor,
+        start,
+        motion,
         speed,
         fixed,
         frame_events,

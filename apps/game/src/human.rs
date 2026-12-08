@@ -6,8 +6,8 @@ use open_pod_hud::GapRequests;
 use open_pod_math::FixedVec3;
 use open_pod_mesh::CarPose;
 use open_pod_physics::{
-    AnalogControls, Camera, Car, CollisionWorld, InputLatch, Race, RaceMessage, SkidMarks,
-    TyreSmoke, WHEELS,
+    AiDriver, AnalogControls, Camera, Car, CollisionWorld, InputLatch, Race, RaceMessage,
+    SkidMarks, TyreSmoke, WHEELS,
 };
 
 use crate::session::{SETTLE_DT, SETTLE_STEPS, View, camera_view, car_pose, pose_view};
@@ -63,6 +63,8 @@ pub(crate) struct Human {
     pub(crate) announcements: Vec<RaceMessage>,
     /// The gap messages asked for since then: to the car ahead, to the car behind.
     pub(crate) gap_requests: GapRequests,
+    /// A computer driver at the wheel: the autopilot, or after `Fin Course`.
+    pub(crate) pilot: Option<AiDriver>,
 }
 
 impl Human {
@@ -90,6 +92,7 @@ impl Human {
             shown_smoke: Vec::new(),
             announcements: Vec::new(),
             gap_requests: GapRequests::default(),
+            pilot: None,
         }
     }
 

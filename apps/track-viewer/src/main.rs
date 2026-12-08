@@ -15,7 +15,8 @@ use open_pod_data::{DirSource, GameData, TrackEntry, locate_data_dir};
 use open_pod_formats::track::{Track, TrackDirection};
 use open_pod_mesh::light::RenderProfile;
 use open_pod_mesh::sky::SkyStyle;
-use open_pod_mesh::{AnimationClock, TrackMarkers, TrackScene};
+use open_pod_mesh::{TrackMarkers, TrackScene};
+use open_pod_physics::{AnimationPlayer, Script};
 use open_pod_render::{FlareView, GpuSky, GpuTrack, LensFlare, Occluders, draw};
 use raylib::prelude::*;
 
@@ -42,6 +43,11 @@ struct Loaded {
     /// Markers of the direction and difficulty in `built_for`.
     markers: TrackMarkers,
     built_for: (TrackDirection, usize),
+    /// The track's event chains, which the animations run.
+    script: Script,
+    animations: AnimationPlayer,
+    /// The viewer's clock when the animations were last advanced.
+    played: f32,
 }
 
 /// The track currently on screen, or why it could not be shown.
@@ -110,9 +116,12 @@ fn main() -> Result<()> {
         }
         if let Ok(loaded) = &mut shown.content {
             refresh_markers(loaded, &mut state);
-            // The viewer has no viewed sector: every animation runs from the clock's start.
-            let clock = AnimationClock::uniform(loaded.scene.animated_objects.len(), state.seconds);
-            loaded.gpu.animate(&loaded.scene, &clock, state.seconds);
+            // The viewer has no viewed sector: every animation runs.
+            let dt = state.seconds - loaded.played;
+            loaded.animations.advance(&loaded.script, dt, |_| true);
+            loaded.played = state.seconds;
+            let animations = &loaded.animations;
+            (loaded.gpu).animate(&loaded.scene, |k| animations.shown(k), state.seconds);
             loaded.gpu.set_view(state.track_view());
         }
         render(&mut rl, &thread, &tracks[shown.index], shown, &state);
@@ -147,6 +156,8 @@ fn show(
         let markers = TrackMarkers::new(&track, track.direction(state.direction), state.difficulty);
         let (lo, hi) = scene.bounds().context("track has no geometry")?;
         state.set_views(markers.start, lo, hi);
+        let script = Script::new(&track);
+        let animations = AnimationPlayer::new(&track, &script);
         log::info!("showing {}", entry.path());
         Ok(Loaded {
             track,
@@ -157,6 +168,9 @@ fn show(
             sky_style,
             markers,
             built_for,
+            script,
+            animations,
+            played: state.seconds,
         })
     })()
     .map_err(|e| {

@@ -26,7 +26,7 @@ mod vehicle;
 mod vehicle_pose;
 mod wrong_way;
 
-pub use animation::{AnimatedFaces, AnimatedObject, AnimationClock, Playback};
+pub use animation::{AnimatedFaces, AnimatedObject};
 pub use atlas::TextureAtlas;
 pub use car_light::{CarLighting, LightMode, LitPoint};
 pub use image::{Rgba, RgbaImage};

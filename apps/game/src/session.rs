@@ -8,9 +8,10 @@ use open_pod_hud::GapRequests;
 use open_pod_math::{Fixed, FixedMat3, FixedVec3};
 use open_pod_mesh::{BodyDamage, CarPose, ShadowPose, WheelPose};
 use open_pod_physics::{
-    AiDriver, AiShared, AiTrack, CHASSIS, Camera, CameraEvent, CameraMode, CameraScript, Car,
-    CollisionWorld, Collisions, Difficulty, FrameClock, GraphPosition, Progress, Race, RaceMessage,
-    RaceView, RankView, Ranking, RunKind, Standing, TICK_DT, TrackObject, TrackObjects, Views,
+    Action, AiDriver, AiShared, AiTrack, CHASSIS, Camera, CameraEvent, CameraMode, Car,
+    CollisionWorld, Collisions, Controller, Difficulty, FrameClock, GraphPosition, Progress, Race,
+    RaceMessage, RaceView, Racer, RacerKind, RankView, Ranking, RunKind, START_PHASE, Script,
+    ScriptState, Scripting, Standing, TICK_DT, TrackObject, TrackObjects, TrackSound, Views,
     WHEELS, collide_all,
 };
 
@@ -91,7 +92,7 @@ pub(crate) struct Snapshot {
     race_time: Fixed,
     records: Records,
     ceilings: Vec<Option<Fixed>>,
-    autopilot: Option<AiDriver>,
+    script_state: ScriptState,
 }
 
 impl Snapshot {
@@ -213,8 +214,12 @@ pub(crate) struct Session {
     /// Per placement, the sector its object is in as of the newest tick (`spheres[0]`): the game
     /// draws it with that sector.
     object_sectors: Vec<Option<usize>>,
-    /// What the track's beacons do to the cameras.
-    pub(crate) camera_script: CameraScript,
+    /// The track's event chains.
+    pub(crate) script: Script,
+    /// What running them changed.
+    script_state: ScriptState,
+    /// The sounds of the race's start phase, which the first tick plays.
+    start_sounds: Vec<TrackSound>,
     world: CollisionWorld,
     clock: FrameClock,
     pub(crate) ticks: u32,
@@ -237,8 +242,6 @@ pub(crate) struct Session {
     new_bests: Vec<NewBest>,
     /// A ghost run's ghosts and recording.
     pub(crate) ghosts: Ghosts,
-    /// A computer driver at player 1's wheel, for tests (`--autopilot`).
-    autopilot: Option<AiDriver>,
     /// One player, or two taking turns: the HUD lowers its lap list.
     pub(crate) players: open_pod_hud::Players,
     /// Each car's camera ceiling from the track's events.
@@ -293,7 +296,9 @@ impl Session {
             objects: TrackObjects::default(),
             object_poses: Vec::new(),
             object_sectors: Vec::new(),
-            camera_script: CameraScript::default(),
+            script: Script::default(),
+            script_state: ScriptState::new(&Script::default()),
+            start_sounds: Vec::new(),
             world,
             clock: FrameClock::default(),
             ticks: 0,
@@ -307,7 +312,6 @@ impl Session {
             collisions: Collisions::On,
             new_bests: Vec::new(),
             ghosts: Ghosts::default(),
-            autopilot: None,
             players: open_pod_hud::Players::One,
             ceilings: Vec::new(),
             nudge: (Fixed::ZERO, Fixed::ZERO),
@@ -429,7 +433,7 @@ impl Session {
             race_time: self.race_time,
             records: self.records.clone(),
             ceilings: self.ceilings.clone(),
-            autopilot: self.autopilot.clone(),
+            script_state: self.script_state.clone(),
         }
     }
 
@@ -457,7 +461,7 @@ impl Session {
         self.race_time = snapshot.race_time;
         self.records = snapshot.records;
         self.ceilings = snapshot.ceilings;
-        self.autopilot = snapshot.autopilot;
+        self.script_state = snapshot.script_state;
         self.put_outbox(told);
     }
 
@@ -520,16 +524,21 @@ impl Session {
     /// The race frame's order: every racer's tick, the repairs, the collisions; then the race's
     /// state.
     fn drive_cars(&mut self) {
-        let before = self.cars[PLAYER].parts[CHASSIS].pos;
-        let steered = self.autopilot_controls();
-        for (racer, human) in self.humans.iter_mut().enumerate() {
+        let humans = self.humans.len();
+        let before: Vec<FixedVec3> = (self.cars[..humans].iter())
+            .map(|car| car.parts[CHASSIS].pos)
+            .collect();
+        let steered = self.pilot_controls();
+        for (racer, steered) in steered.into_iter().enumerate() {
+            let human = &mut self.humans[racer];
             let (input, analog) = (human.latch.take(), human.latch.analog());
-            match steered.filter(|_| racer == PLAYER) {
+            match steered {
                 Some(controls) => self.cars[racer].tick_steered(controls, &self.world, TICK_DT),
                 None => self.cars[racer].tick_with(input, analog, &self.world, TICK_DT),
             }
+            self.run_crossings(racer);
         }
-        self.autopilot_follow(before);
+        self.pilots_follow(&before);
         self.drive_rivals(Drivers::All);
         for car in &mut self.cars {
             let _ = car.repair(&self.world, TICK_DT);
@@ -539,8 +548,47 @@ impl Session {
             collide_all(&mut self.cars, &self.world, TICK_DT);
             self.objects.update(&mut self.cars, &self.world, TICK_DT);
         }
+        // The beacons the collisions pushed cars over: their chains run too.
+        for racer in 0..self.cars.len() {
+            self.run_crossings(racer);
+        }
         self.answer_pushes();
+        self.race_effects();
         self.update_race();
+    }
+
+    /// The track's event chains, and the start phase's (`Depart`) run for the first racer: its
+    /// sounds play with the first tick. The game runs it right after the start sound.
+    pub(crate) fn set_script(&mut self, track: &Track) {
+        self.script = Script::new(track);
+        self.script_state = ScriptState::new(&self.script);
+        let racer = Racer {
+            kind: RacerKind::Human,
+            lap: 0,
+        };
+        let start = (self.script).phase(START_PHASE, racer, &mut self.script_state);
+        self.start_sounds = (start.into_iter())
+            .filter_map(|action| match action {
+                Action::Sound(sound) => Some(sound),
+                _ => None,
+            })
+            .collect();
+    }
+
+    /// The chains of a racer's crossings not run yet, as that racer.
+    fn run_crossings(&mut self, racer: usize) {
+        let kind = if racer < self.humans.len() {
+            RacerKind::Human
+        } else {
+            RacerKind::Computer
+        };
+        let lap = self.race_of(racer).map_or(0, |race| race.progress.lap);
+        let mut scripting = Scripting {
+            script: &self.script,
+            state: &mut self.script_state,
+        };
+        let graph = self.world.graph.as_ref();
+        scripting.run_crossings(&mut self.cars[racer], Racer { kind, lap }, graph);
     }
 
     /// The events ran during the car's tick, before the camera's update: the car's ceiling, and the
@@ -548,15 +596,16 @@ impl Session {
     fn camera_events(&mut self) {
         self.ceilings.resize(self.cars.len(), None);
         for (racer, car) in self.cars.iter().enumerate() {
-            for &crossing in &car.crossings {
-                for &event in self.camera_script.of(crossing) {
-                    self.ceilings[racer] = match event {
-                        CameraEvent::Ceiling(ceiling) => Some(ceiling),
-                        CameraEvent::Free => None,
-                    };
-                    for human in self.humans.iter_mut().filter(|h| h.watched == racer) {
-                        human.camera.apply(event);
-                    }
+            for effect in &car.effects {
+                let Action::Camera(event) = effect.action else {
+                    continue;
+                };
+                self.ceilings[racer] = match event {
+                    CameraEvent::Ceiling(ceiling) => Some(ceiling),
+                    CameraEvent::Free => None,
+                };
+                for human in self.humans.iter_mut().filter(|h| h.watched == racer) {
+                    human.camera.apply(event);
                 }
             }
         }
@@ -585,7 +634,7 @@ impl Session {
                     (&self.cars[human.watched], &human.camera)
                 })
                 .collect();
-            audio.update(humans, &listeners, rivals);
+            audio.update(humans, &listeners, rivals, &self.start_sounds);
         }
     }
 
@@ -695,6 +744,56 @@ impl Session {
         });
     }
 
+    /// What the tick's chains do to the race as a whole: the hidden shortcuts open, humans' cars
+    /// change driver.
+    fn race_effects(&mut self) {
+        let mut reveals = 0;
+        let mut hand_overs = Vec::new();
+        for (racer, car) in self.cars.iter().enumerate() {
+            for effect in &car.effects {
+                match effect.action {
+                    Action::RevealShortcuts => reveals += 1,
+                    Action::HandOver(to) if racer < self.humans.len() => {
+                        hand_overs.push((racer, to));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Some(ai) = &mut self.ai {
+            for _ in 0..reveals {
+                ai.track.reveal_shortcuts();
+            }
+        }
+        for (human, to) in hand_overs {
+            self.hand_over(human, to);
+        }
+    }
+
+    /// `Fin Dep L` gives a human's car back to the player; `Fin Course` hands it to a computer
+    /// driver without level or attacks, if the race has driving lines.
+    fn hand_over(&mut self, human: usize, to: Controller) {
+        match to {
+            Controller::Human => self.humans[human].pilot = None,
+            Controller::Computer => {
+                let Some(ai) = &self.ai else { return };
+                if self.humans[human].pilot.is_some() {
+                    return;
+                }
+                let bare = Competitor {
+                    name: String::new(),
+                    level: 0,
+                    behaviour: 0,
+                    car: None,
+                    attacks: Vec::new(),
+                };
+                let graph = self.world.graph.as_ref();
+                let pilot = AiDriver::new(&bare, &self.cars[human], &ai.track, graph);
+                self.humans[human].pilot = Some(pilot);
+            }
+        }
+    }
+
     /// Puts a computer driver at player 1's wheel: the level's first competitor, along the
     /// track's driving line. `false` when the track has none.
     pub(crate) fn engage_autopilot(&mut self, track: &Track, difficulty: Difficulty) -> bool {
@@ -713,7 +812,7 @@ impl Session {
             shared: AiShared::default(),
             difficulty,
         });
-        self.autopilot = Some(AiDriver::new(
+        self.humans[PLAYER].pilot = Some(AiDriver::new(
             competitor,
             &self.cars[PLAYER],
             &ai.track,
@@ -722,22 +821,35 @@ impl Session {
         true
     }
 
-    /// The autopilot's controls for this tick, its wheels steered.
-    fn autopilot_controls(&mut self) -> Option<open_pod_physics::Input> {
+    /// Per human, the controls of the computer driver at the wheel for this tick, its wheels
+    /// steered.
+    fn pilot_controls(&mut self) -> Vec<Option<open_pod_physics::Input>> {
         let moment = self.moment();
-        let (pilot, ai) = (self.autopilot.as_mut()?, self.ai.as_mut()?);
-        let view = moment.view(&self.world, &ai.track, ai.difficulty);
-        Some(pilot.steer(PLAYER, &mut self.cars, &view, &mut ai.shared, TICK_DT))
-    }
-
-    /// The autopilot follows the line past the tick's crossings.
-    fn autopilot_follow(&mut self, before: FixedVec3) {
-        let moment = self.moment();
-        let (Some(pilot), Some(ai)) = (self.autopilot.as_mut(), self.ai.as_ref()) else {
-            return;
+        let mut controls = vec![None; self.humans.len()];
+        let Some(ai) = self.ai.as_mut() else {
+            return controls;
         };
         let view = moment.view(&self.world, &ai.track, ai.difficulty);
-        pilot.follow(PLAYER, &self.cars, &view, before, TICK_DT);
+        for (racer, human) in self.humans.iter_mut().enumerate() {
+            if let Some(pilot) = &mut human.pilot {
+                let input = pilot.steer(racer, &mut self.cars, &view, &mut ai.shared, TICK_DT);
+                controls[racer] = Some(input);
+            }
+        }
+        controls
+    }
+
+    /// The computer drivers at humans' wheels follow the line past the tick's crossings; the
+    /// humans' cars began the tick at `before`.
+    fn pilots_follow(&mut self, before: &[FixedVec3]) {
+        let moment = self.moment();
+        let Some(ai) = self.ai.as_ref() else { return };
+        let view = moment.view(&self.world, &ai.track, ai.difficulty);
+        for (racer, human) in self.humans.iter_mut().enumerate() {
+            if let Some(pilot) = &mut human.pilot {
+                pilot.follow(racer, &self.cars, &view, before[racer], TICK_DT);
+            }
+        }
     }
 
     /// The race now, as the computer drivers read it.
@@ -804,10 +916,12 @@ impl Session {
                 reference: reference(k, field, order),
                 ..view
             };
-            rival
-                .driver
-                .drive(me, &mut self.cars, &view, shared, TICK_DT);
-            rival.answered = self.cars[me].crossings.len();
+            let mut scripting = Scripting {
+                script: &self.script,
+                state: &mut self.script_state,
+            };
+            (rival.driver).drive(me, &mut self.cars, &view, shared, &mut scripting, TICK_DT);
+            rival.answered = self.cars[me].effects.len();
         }
     }
 
@@ -820,7 +934,7 @@ impl Session {
         let order = self.ranking.order();
         let view = moment.view(&self.world, &ai.track, ai.difficulty);
         for (k, (rival, car)) in self.rivals.iter_mut().zip(&self.cars[humans..]).enumerate() {
-            let pushed = &car.crossings[rival.answered.min(car.crossings.len())..];
+            let pushed = &car.effects[rival.answered.min(car.effects.len())..];
             let view = RaceView {
                 reference: reference(k, field, order),
                 ..view
@@ -869,7 +983,7 @@ impl Session {
         for rival in &mut self.rivals {
             rival.driver.start();
         }
-        if let Some(pilot) = &mut self.autopilot {
+        for pilot in self.humans.iter_mut().filter_map(|h| h.pilot.as_mut()) {
             pilot.start();
         }
         self.go_shown = GO_TICKS;
@@ -905,7 +1019,7 @@ impl Session {
             let splits_before: usize = race.progress.splits.iter().map(Vec::len).sum();
             let best_before = race.best_lap;
             let finished_before = race.progress.finish_time.is_some();
-            race.update(&car.crossings, TICK_DT);
+            race.update(&car.effects, TICK_DT);
             if (race.progress.lap, race.progress.sector) != before {
                 counted.push(racer);
             }
@@ -1427,7 +1541,7 @@ impl Session {
         let until = self.race_time + RACE_ON;
         // Only the drivers' cars move: no crossing of the last tick counts again.
         for car in &mut self.cars {
-            car.crossings.clear();
+            car.clear_crossings();
         }
         let first_rival = self.first_rival();
         while self.race_time < until && !self.rivals.iter().all(rival_finished) {
@@ -1436,7 +1550,7 @@ impl Session {
             self.update_race();
             for (rival, car) in self.rivals.iter().zip(&mut self.cars[first_rival..]) {
                 if rival_finished(rival) {
-                    car.crossings.clear();
+                    car.clear_crossings();
                 }
             }
         }
@@ -1946,6 +2060,40 @@ pub(crate) mod tests {
 
     /// The autopilot drives the player along the line: a lap of BELTANE alone, which takes the
     /// track's best lap.
+    /// `Fin Course` puts a computer driver at a human's wheel, `Fin Dep L` takes it away.
+    #[test]
+    fn hand_over_switches_the_driver() {
+        let Some(data) = crate::fixtures::game_data() else {
+            return;
+        };
+        let car = crate::fixtures::car(&data, crate::fixtures::TEST_CAR);
+        let track = crate::fixtures::track(&data, crate::fixtures::TEST_TRACK);
+        let player = crate::race_start::Player {
+            car: &car,
+            settings: &car.settings,
+            gearbox: open_pod_physics::Gearbox::Automatic,
+        };
+        let mut s = crate::race_start::start_session(
+            &track,
+            &[player],
+            &[],
+            Difficulty::Normal,
+            open_pod_physics::DamageMode::Off,
+            crate::race_start::Run::race(3),
+        )
+        .expect("session");
+
+        // Without driving lines there is no one to hand over to.
+        s.hand_over(PLAYER, Controller::Computer);
+        assert!(s.humans[PLAYER].pilot.is_none());
+
+        assert!(s.engage_autopilot(&track, Difficulty::Normal));
+        s.hand_over(PLAYER, Controller::Human);
+        assert!(s.humans[PLAYER].pilot.is_none());
+        s.hand_over(PLAYER, Controller::Computer);
+        assert!(s.humans[PLAYER].pilot.is_some());
+    }
+
     #[test]
     fn the_autopilot_drives_a_lap() {
         /// A 60 Hz frame.

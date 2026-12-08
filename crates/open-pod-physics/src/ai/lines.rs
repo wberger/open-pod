@@ -12,13 +12,9 @@ use std::collections::HashMap;
 use open_pod_formats::track::{DrivingLines, Track};
 use open_pod_math::{Fixed, FixedVec3};
 
-use crate::beacons::CrossingDirection;
 use crate::graph::{Graph, GraphPosition};
+use crate::script::{DriverEvent, EventRef, Script};
 
-/// The event types the AI answers.
-const SECTION_EVENT: &str = "Troncon";
-const CONSTRAINT_EVENT: &str = "Contrainte";
-const PIT_EVENT: &str = "Decision PIT";
 /// Constraint types, the low four bits of a line's flags.
 pub(crate) const TYPE_MASK: u32 = 0xF;
 pub(crate) const REQUIRE_SPEED: u32 = 1;
@@ -29,6 +25,10 @@ pub(crate) const PIT: u32 = 5;
 pub(crate) const START: u32 = 6;
 /// A line never chosen.
 const DISABLED: u32 = 0x80;
+/// A hidden shortcut's line.
+const SHORTCUT: u32 = 0x40;
+/// A shortcut this high is hidden: above every driver's level; `Pistes cachees` brings it down.
+const HIDDEN: i32 = 30;
 /// The speed parameter: the high half.
 pub(crate) const PARAMETER: u32 = 0xFFFF_0000;
 /// Level differences start here.
@@ -60,12 +60,12 @@ pub struct AiTrack {
     pub(crate) sections: Vec<Vec<Line>>,
     /// Every line of type recover, pit or start, in section order.
     pub(crate) recovery: Vec<Line>,
-    /// The section of each beacon chain with a section event.
-    pub(crate) section_events: HashMap<(usize, CrossingDirection), usize>,
-    /// The constraint of a beacon's forward chain (`.rso` `PLANS CONTRAINTES`).
-    pub(crate) constraint_events: HashMap<usize, u32>,
-    /// The chains with a pit decision, by the section of their section event.
-    pub(crate) pit_events: HashMap<(usize, CrossingDirection), usize>,
+    /// The section of each section event the load numbered.
+    pub(crate) section_events: HashMap<EventRef, usize>,
+    /// The constraint of each constraint event the lines name (`.rso` `PLANS CONTRAINTES`).
+    pub(crate) constraint_events: HashMap<EventRef, u32>,
+    /// The section of each pit decision the load numbered.
+    pub(crate) pit_events: HashMap<EventRef, usize>,
 }
 
 impl AiTrack {
@@ -94,52 +94,43 @@ impl AiTrack {
             .copied()
             .collect();
 
-        // Each beacon's first section event forward, then backward, takes the next section.
+        // The game writes the numbers into the events' parameters at load: each
+        // beacon's first section event forward, then backward, takes the next section. A later
+        // number for the same event, in a chain that shares it, wins.
+        let script = Script::new(track);
+        let find = |first, wanted| script.find_driver_event(first, wanted);
         let mut section_events = HashMap::new();
         let mut constraint_events = HashMap::new();
         let mut pit_events = HashMap::new();
-        if let Some(file) = &track.forward.beacons {
-            let first = |start: Option<usize>, name: &str| {
-                let mut at = start;
-                while let Some(event) = at.and_then(|i| file.events.get(i)) {
-                    if track.event_types.get(event.kind).map(String::as_str) == Some(name) {
-                        return true;
-                    }
-                    at = event.next;
+        let mut next = 0;
+        for beacon in 0..script.beacon_count() {
+            let [forward, backward] = script.beacon_chains(beacon);
+            // The pit search looks in the forward chain, then the backward one: a forward section's
+            // pit decision may sit in the backward chain, where that chain's own section then
+            // replaces it.
+            if let Some(section) = find(forward, DriverEvent::Section) {
+                section_events.insert(section, next);
+                let pit = find(forward, DriverEvent::PitDecision)
+                    .or_else(|| find(backward, DriverEvent::PitDecision));
+                if let Some(pit) = pit {
+                    pit_events.insert(pit, next);
                 }
-                false
-            };
-            // The search looks in the forward chain (1), the backward one (−1), or forward and
-            // then backward (0): a forward section's pit decision may sit in the backward chain,
-            // where that chain's own section then replaces it.
-            let mut next = 0;
-            for (index, beacon) in file.beacons.iter().enumerate() {
-                let (forward, backward) = (beacon.event_forward, beacon.event_backward);
-                if first(forward, SECTION_EVENT) {
-                    section_events.insert((index, CrossingDirection::Forward), next);
-                    if first(forward, PIT_EVENT) {
-                        pit_events.insert((index, CrossingDirection::Forward), next);
-                    } else if first(backward, PIT_EVENT) {
-                        pit_events.insert((index, CrossingDirection::Backward), next);
-                    }
-                    next += 1;
-                }
-                if first(backward, SECTION_EVENT) {
-                    section_events.insert((index, CrossingDirection::Backward), next);
-                    if first(backward, PIT_EVENT) {
-                        pit_events.insert((index, CrossingDirection::Backward), next);
-                    }
-                    next += 1;
-                }
+                next += 1;
             }
-            for &(beacon, constraint) in &lines.constraints {
-                let found = usize::try_from(beacon)
-                    .ok()
-                    .and_then(|b| file.beacons.get(b).map(|x| (b, x)))
-                    .filter(|(_, x)| first(x.event_forward, CONSTRAINT_EVENT));
-                if let Some((b, _)) = found {
-                    constraint_events.insert(b, constraint);
+            if let Some(section) = find(backward, DriverEvent::Section) {
+                section_events.insert(section, next);
+                if let Some(pit) = find(backward, DriverEvent::PitDecision) {
+                    pit_events.insert(pit, next);
                 }
+                next += 1;
+            }
+        }
+        for &(beacon, constraint) in &lines.constraints {
+            let forward = usize::try_from(beacon)
+                .ok()
+                .and_then(|b| script.beacon_chains(b)[0]);
+            if let Some(event) = find(forward, DriverEvent::Constraint) {
+                constraint_events.insert(event, constraint);
             }
         }
         Self {
@@ -149,6 +140,14 @@ impl AiTrack {
             section_events,
             constraint_events,
             pit_events,
+        }
+    }
+
+    /// `Pistes cachees`: every shortcut line at a level from 30 comes down by 30.
+    pub fn reveal_shortcuts(&mut self) {
+        let lines = self.sections.iter_mut().flatten();
+        for line in lines.filter(|l| l.flags & SHORTCUT != 0 && l.level >= HIDDEN) {
+            line.level -= HIDDEN;
         }
     }
 
@@ -381,6 +380,29 @@ mod tests {
     use open_pod_formats::AssetVariant;
 
     use super::*;
+
+    /// Only hidden shortcuts come down: not other lines, not shortcuts already in reach.
+    #[test]
+    fn revealing_lowers_hidden_shortcuts_only() {
+        let line = |level, flags| Line {
+            level,
+            start: 0,
+            count: 1,
+            flags,
+        };
+        let mut ai = AiTrack {
+            sections: vec![vec![
+                line(35, SHORTCUT),
+                line(29, SHORTCUT),
+                line(35, 0),
+                line(30, SHORTCUT | DISABLED),
+            ]],
+            ..AiTrack::default()
+        };
+        ai.reveal_shortcuts();
+        let levels: Vec<i32> = ai.sections[0].iter().map(|l| l.level).collect();
+        assert_eq!(levels, [5, 29, 35, 0]);
+    }
 
     /// BELTANE's pit decisions get the sections next to its pit lines, as the loader hands them
     /// out: its computer drivers never take a pit line.

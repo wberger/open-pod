@@ -5,6 +5,7 @@
 //! routines bit for bit (`tests/original_trace.rs`).
 
 mod ai;
+mod animations;
 mod attack_gap;
 mod beacons;
 mod camera;
@@ -22,6 +23,7 @@ mod objects;
 mod race;
 pub mod repair;
 mod rigid_body;
+mod script;
 mod setup;
 mod shadow;
 mod skid;
@@ -36,10 +38,11 @@ mod walls;
 mod world;
 
 pub use ai::{AiDriver, AiShared, AiTrack, RaceView, Standing};
+pub use animations::AnimationPlayer;
 pub use attack_gap::{Crossed, RunTimes, ghost_gaps, practice_gap, three_laps_gap};
 pub use beacons::{BeaconCrossing, CrossingDirection, ScriptedBeacon, TunnelEvent};
 pub use camera::{Camera, CameraMode, CameraPose, Views, rear_pose};
-pub use camera_script::{CameraEvent, CameraScript};
+pub use camera_script::CameraEvent;
 pub use car::{CHASSIS, Car, FaceRef, Gearbox, PARTS, Part, WHEELS, box_extents};
 pub use clock::{FrameClock, InputLatch, TICK_DT};
 pub use collide::{Hull, PIECES, collide, collide_all};
@@ -51,6 +54,11 @@ pub use input::{AnalogControls, Axis, Input};
 pub use objects::{NormalRef, Plane, Sphere, TrackObject, TrackObjects};
 pub use race::{
     DEFAULT_LAPS, Gap, Progress, Race, RaceMessage, RankView, Ranking, RunKind, gap, gap_to_ahead,
+};
+pub use script::{
+    Action, AnimationEvent, AnimationTarget, Controller, DriverEvent, Effect, EventList, EventRef,
+    Racer, RacerKind, START_PHASE, Script, ScriptState, Scripting, Timing, TrackSound,
+    WrongWayCheck,
 };
 pub use setup::{Difficulty, NETWORK_COMPUTER_SETTINGS, Setup, curve_points};
 pub use shadow::ShadowPlacement;

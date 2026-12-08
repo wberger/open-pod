@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use glam::Mat4;
+use open_pod_math::FixedVec3;
 use open_pod_mesh::light::RenderProfile;
-use open_pod_mesh::{AnimationClock, LayerKind, SignPlace, TrackScene, TriMesh, light};
+use open_pod_mesh::{LayerKind, SignPlace, TrackScene, TriMesh, light};
 use raylib::prelude::*;
 
 use crate::gpu::Switch;
@@ -301,13 +302,19 @@ impl GpuTrack {
         })
     }
 
-    /// Moves the animated objects to their play times in `clock` and the animated faces to
-    /// `seconds` after the start (see `open_pod_mesh::animation`).
-    pub fn animate(&mut self, scene: &TrackScene, clock: &AnimationClock, seconds: f32) {
+    /// Moves the animated objects to where `shown` puts their placement (its frame and offset;
+    /// `None` hides it) and the animated faces to `seconds` after the start (see
+    /// `open_pod_mesh::animation`).
+    pub fn animate(
+        &mut self,
+        scene: &TrackScene,
+        shown: impl Fn(usize) -> Option<(usize, FixedVec3)>,
+        seconds: f32,
+    ) {
         let objects = self.objects.iter_mut().zip(&scene.animated_objects);
-        for (k, ((models, shown, _), object)) in objects.enumerate() {
-            let pose = object.pose_at(clock.seconds(k));
-            *shown = pose.is_some();
+        for ((models, drawn, _), object) in objects {
+            let pose = shown(object.placement).map(|(frame, offset)| object.pose(frame, offset));
+            *drawn = pose.is_some();
             for model in models.iter_mut() {
                 model.set_transform(pose.unwrap_or(Mat4::IDENTITY));
             }

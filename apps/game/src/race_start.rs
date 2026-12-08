@@ -8,8 +8,8 @@ use open_pod_formats::car::CarSettings;
 use open_pod_formats::sound::SoundBank;
 use open_pod_formats::track::{Competitor, Track};
 use open_pod_physics::{
-    AiTrack, CameraScript, Car, CollisionWorld, DamageMode, Difficulty, Gearbox, Hull, Race,
-    RunKind, Setup, SkidMarks, TyreSmoke, box_extents, wheel_half_widths,
+    AiTrack, Car, CollisionWorld, DamageMode, Difficulty, Gearbox, Hull, Race, RunKind, Setup,
+    SkidMarks, TyreSmoke, box_extents, wheel_half_widths,
 };
 
 use crate::audio::RaceAudio;
@@ -198,7 +198,7 @@ pub(crate) fn start_session_on(
     if run.kind != RunKind::Race {
         session.start_at_once();
     }
-    session.camera_script = CameraScript::from_track(track);
+    session.set_script(track);
     if let Some(environment) = &track.environment {
         session.add_objects(environment);
     }

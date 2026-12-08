@@ -3906,6 +3906,7 @@ dependencies = [
  "open-pod-formats",
  "open-pod-math",
  "open-pod-mesh",
+ "open-pod-physics",
  "open-pod-render",
  "raylib",
 ]

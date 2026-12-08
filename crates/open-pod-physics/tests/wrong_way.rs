@@ -4,8 +4,8 @@
 use open_pod_data::{DirSource, GameData, locate_data_dir};
 use open_pod_formats::AssetVariant;
 use open_pod_physics::{
-    AiDriver, AiShared, AiTrack, Car, CollisionWorld, Difficulty, RaceView, Setup, Standing,
-    TICK_DT, box_extents,
+    AiDriver, AiShared, AiTrack, Car, CollisionWorld, Difficulty, RaceView, Script, ScriptState,
+    Scripting, Setup, Standing, TICK_DT, box_extents,
 };
 
 /// Long enough for the hairpin after SKYRACE's grid and the pipe.
@@ -51,6 +51,8 @@ fn skyrace_start_hairpin_is_the_right_way() {
     let mut driver = AiDriver::new(competitor, &grid[0], &lines, world.graph.as_ref());
     let standings = [Standing { rank: 1, lap: 0 }];
     let mut shared = AiShared::default();
+    let script = Script::new(&track);
+    let mut state = ScriptState::new(&script);
 
     let mut most = 0;
     for _ in 0..TICKS {
@@ -63,8 +65,19 @@ fn skyrace_start_hairpin_is_the_right_way() {
             difficulty,
             laps: 3,
         };
-        driver.drive(0, &mut grid, &race, &mut shared, TICK_DT);
+        driver.drive(
+            0,
+            &mut grid,
+            &race,
+            &mut shared,
+            &mut scripting(&script, &mut state),
+            TICK_DT,
+        );
         most = most.max(grid[0].wrong_way);
     }
     assert_eq!(most, 0, "wrong-way checks in a row");
+}
+
+fn scripting<'a>(script: &'a Script, state: &'a mut ScriptState) -> Scripting<'a> {
+    Scripting { script, state }
 }

@@ -7,7 +7,8 @@ use open_pod_formats::AssetVariant;
 use open_pod_formats::track::Track;
 use open_pod_math::FixedVec3;
 use open_pod_physics::{
-    Car, CollisionWorld, Difficulty, Input, Race, RaceMessage, RunKind, Setup, TICK_DT, box_extents,
+    Car, CollisionWorld, Difficulty, Input, Race, RaceMessage, Racer, RacerKind, RunKind, Script,
+    ScriptState, Scripting, Setup, TICK_DT, box_extents,
 };
 
 /// Ticks a driver gets for two laps: well over the game's reference times.
@@ -161,12 +162,23 @@ fn two_laps_along_the_line_are_counted_and_timed() {
     let mut driver = LineDriver::new(&track, [gx, gy]);
     println!("line of {} points", driver.points.len());
     let mut messages = Vec::new();
+    let script = Script::new(&track);
+    let mut state = ScriptState::new(&script);
 
     for _ in 0..MOST_TICKS {
         let input = driver.input(&car);
 
         car.tick(Input(input), &world, TICK_DT);
-        race.update(&car.crossings, TICK_DT);
+        let racer = Racer {
+            kind: RacerKind::Human,
+            lap: race.progress.lap,
+        };
+        let mut scripting = Scripting {
+            script: &script,
+            state: &mut state,
+        };
+        scripting.run_crossings(&mut car, racer, world.graph.as_ref());
+        race.update(&car.effects, TICK_DT);
 
         messages.extend(race.messages.iter().copied());
         if race.progress.finish_time.is_some() {

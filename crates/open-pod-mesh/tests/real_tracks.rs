@@ -6,7 +6,7 @@ use open_pod_data::{DirSource, GameData, locate_data_dir};
 use open_pod_formats::AssetVariant;
 use open_pod_formats::track::TrackDirection;
 use open_pod_mesh::light::RenderProfile;
-use open_pod_mesh::{LayerKind, MarkerKind, Playback, SignTiming, TrackMarkers, TrackScene};
+use open_pod_mesh::{LayerKind, MarkerKind, SignTiming, TrackMarkers, TrackScene};
 
 #[test]
 fn every_track_builds_a_plausible_scene() {
@@ -282,7 +282,7 @@ fn mirror_faces_leave_the_road_only_in_the_glide_profile() {
 /// draws it flat white. Its restart lies past its last frame, so it plays once and vanishes. Every
 /// other animation of every track loops.
 #[test]
-fn road70_propeller_is_white_and_plays_once() {
+fn road70_propeller_is_white() {
     let Some(root) = locate_data_dir(None) else {
         eprintln!("POD data not found; skipping real-data test");
         return;
@@ -313,10 +313,15 @@ fn road70_propeller_is_white_and_plays_once() {
             entry.id
         );
 
-        let once: Vec<_> = scene
+        // Each part names its placement, counted over the lists in order.
+        let placements: Vec<_> = animations.placements.iter().flatten().collect();
+        let propeller: Vec<_> = scene
             .animated_objects
             .iter()
-            .filter(|o| o.playback == Playback::Once)
+            .filter(|o| {
+                let file = &animations.files[placements[o.placement].descriptor].file;
+                file.eq_ignore_ascii_case("Helice.ani")
+            })
             .collect();
         // Drawn with the sector of their list: ROAD70's propeller with 67.
         let sectors = track.route.sectors.len();
@@ -327,15 +332,13 @@ fn road70_propeller_is_white_and_plays_once() {
                 .all(|o| o.sector.is_none_or(|s| s < sectors))
         );
         if entry.id == "ROAD70" {
-            assert!(once.iter().all(|o| o.sector == Some(67)));
-            assert_eq!(once.len(), 2);
-            for part in once {
+            assert!(propeller.iter().all(|o| o.sector == Some(67)));
+            assert_eq!(propeller.len(), 2);
+            for part in propeller {
                 // The plain colour, halved for the shader, without light.
                 const PLAIN_WHITE: [u8; 4] = [128, 128, 128, open_pod_mesh::UNLIT_ALPHA];
                 assert!(part.mesh.colors.iter().all(|&c| c == PLAIN_WHITE));
             }
-        } else {
-            assert!(once.is_empty(), "{}", entry.id);
         }
     }
 }

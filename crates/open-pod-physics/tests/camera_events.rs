@@ -6,12 +6,12 @@ use open_pod_data::{DirSource, GameData, locate_data_dir};
 use open_pod_formats::AssetVariant;
 use open_pod_math::Fixed;
 use open_pod_physics::{
-    BeaconCrossing, Camera, CameraEvent, CameraMode, CameraScript, Car, CrossingDirection,
-    box_extents, rear_pose,
+    Action, BeaconCrossing, Camera, CameraEvent, CameraMode, Car, CrossingDirection, Racer,
+    RacerKind, Script, ScriptState, box_extents, rear_pose,
 };
 
 /// AZTHEC's script and a car to look at.
-fn azthec() -> Option<(CameraScript, Car)> {
+fn azthec() -> Option<(Script, Car)> {
     let data = GameData::new(DirSource::new(locate_data_dir(None)?));
     let tracks = data.tracks(AssetVariant::Voodoo).ok()?;
     let track = data
@@ -24,11 +24,23 @@ fn azthec() -> Option<(CameraScript, Car)> {
         &loaded.motor_curve,
         box_extents(&loaded.models),
     );
-    Some((CameraScript::from_track(&track), car))
+    Some((Script::new(&track), car))
 }
 
-fn crossing(beacon: usize, direction: CrossingDirection) -> BeaconCrossing {
-    BeaconCrossing { beacon, direction }
+/// The camera events of a crossing's chain.
+fn camera_events(script: &Script, beacon: usize, direction: CrossingDirection) -> Vec<CameraEvent> {
+    let racer = Racer {
+        kind: RacerKind::Human,
+        lap: 1,
+    };
+    let mut state = ScriptState::new(script);
+    let crossing = BeaconCrossing { beacon, direction };
+    (script.crossing(crossing, racer, &mut state).into_iter())
+        .filter_map(|action| match action {
+            Action::Camera(event) => Some(event),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]
@@ -38,14 +50,14 @@ fn azthec_beacons_cap_and_free_the_camera() {
         return;
     };
     assert_eq!(
-        script.of(crossing(12, CrossingDirection::Forward)),
+        camera_events(&script, 12, CrossingDirection::Forward),
         [CameraEvent::Ceiling(Fixed::ZERO)]
     );
     assert_eq!(
-        script.of(crossing(3, CrossingDirection::Backward)),
+        camera_events(&script, 3, CrossingDirection::Backward),
         [CameraEvent::Free]
     );
-    assert_eq!(script.of(crossing(0, CrossingDirection::Forward)), []);
+    assert_eq!(camera_events(&script, 0, CrossingDirection::Forward), []);
 }
 
 /// The ceiling lowers the height and keeps what it was; freeing restores it. A second ceiling keeps

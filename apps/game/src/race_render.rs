@@ -12,11 +12,11 @@ use open_pod_mesh::chrome::ChromeMap;
 use open_pod_mesh::coords::from_pod_f32;
 use open_pod_mesh::light::{PLAIN_FACTOR, RenderProfile, repair_glow, repair_tint};
 use open_pod_mesh::{
-    AnimationClock, BodyDamage, CarLighting, CarPose, CarRig, LightMode, LitPoint, PartKind,
-    SceneOptions, SignPlace, SignPlayer, TextureAtlas, TrackScene, VehicleScene, build_lit_mesh,
+    BodyDamage, CarLighting, CarPose, CarRig, LightMode, LitPoint, PartKind, SceneOptions,
+    SignPlace, SignPlayer, TextureAtlas, TrackScene, VehicleScene, build_lit_mesh,
     build_tinted_mesh, sign_frame, trail_mesh, trail_positions, trail_white,
 };
-use open_pod_physics::{Car, PLUME_QUADS, RIBBON_QUADS, WHEELS};
+use open_pod_physics::{AnimationPlayer, Car, PLUME_QUADS, RIBBON_QUADS, Script, WHEELS};
 use open_pod_render::{
     CarLook, FlareView, GpuScene, GpuSkidMarks, GpuSky, GpuSmoke, GpuTrack, LensFlare, Occluders,
     Viewport,
@@ -53,9 +53,9 @@ pub(crate) struct Graphics<'a> {
     viewed: Vec<Option<usize>>,
     /// How two humans' views share the screen.
     split: Split,
-    /// Each animated object's play time.
-    clock: AnimationClock,
-    /// The time the clock was last advanced to.
+    /// The track animations' playback: per machine, out of the race's lockstep.
+    animations: AnimationPlayer,
+    /// The time the animations were last advanced to.
     clock_seconds: f32,
     /// By human, their view's wrong-way sign.
     signs: Vec<SignPlayer>,
@@ -241,7 +241,6 @@ impl<'a> Graphics<'a> {
     ) -> Result<Self> {
         let profile = look::profile(style);
         let scene = TrackScene::from_track(track, profile);
-        let clock = AnimationClock::new(scene.animated_objects.len());
         let mut gpu_track = GpuTrack::upload(rl, thread, &scene, profile)?;
         gpu_track.set_view(open_pod_render::TrackView::Game);
         let sky = GpuSky::upload(rl, thread, &scene.sky, profile, look::sky_style(style))?;
@@ -283,7 +282,7 @@ impl<'a> Graphics<'a> {
             profile,
             lit_tick: None,
             split,
-            clock,
+            animations: AnimationPlayer::new(track, &Script::new(track)),
             clock_seconds: 0.0,
         })
     }
@@ -361,11 +360,12 @@ impl<'a> Graphics<'a> {
         let (scene, viewed) = (&self.scene, &self.viewed);
         let seen_by = |v: Option<usize>, s| v.is_none_or(|v| scene.draws(v, s));
         let dt = seconds - self.clock_seconds;
-        self.clock.advance(&scene.animated_objects, dt, |s| {
+        (self.animations).advance(&session.script, dt, |s| {
             viewed.iter().any(|&v| seen_by(v, s))
         });
         self.clock_seconds = seconds;
-        self.track.animate(&self.scene, &self.clock, seconds);
+        let animations = &self.animations;
+        (self.track).animate(&self.scene, |k| animations.shown(k), seconds);
         let sectors = session.object_sectors();
         for (k, at) in session.object_transforms().enumerate() {
             self.track

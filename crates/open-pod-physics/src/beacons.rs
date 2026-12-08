@@ -8,11 +8,8 @@ use crate::car::{CHASSIS, Car};
 const NEAR: Fixed = Fixed::from_int(100);
 /// Tolerance of the crossing's X and Y against the quad, raw.
 const QUAD_MARGIN: i32 = 0x20;
-/// The event types.
-const ENTER: &str = "Tunnel Entree";
-const LEAVE: &str = "Tunnel Sortie";
 
-/// What crossing a beacon does to the tunnel state.
+/// What crossing a beacon does to the tunnel state: `Tunnel Entree`, `Tunnel Sortie`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TunnelEvent {
     /// `Tunnel Entree`.
@@ -39,8 +36,7 @@ pub struct BeaconCrossing {
     pub direction: CrossingDirection,
 }
 
-/// A beacon with event chains. The tunnel events are resolved here; what else a chain does is up
-/// to who reads [`Car::crossings`].
+/// A beacon with event chains; what they do is up to [`crate::Script`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScriptedBeacon {
     /// Its index in the track's beacon file.
@@ -49,47 +45,26 @@ pub struct ScriptedBeacon {
     pub corners: [FixedVec3; 4],
     /// Plane normal.
     pub normal: FixedVec3,
-    /// Effect of crossing it forward.
-    pub forward: Option<TunnelEvent>,
-    /// Effect of crossing it backward.
-    pub backward: Option<TunnelEvent>,
     /// Which ways have a chain: a crossing without one does nothing.
     pub chains: [bool; 2],
 }
 
-/// The beacons of the forward direction that have event chains, with their tunnel events.
-/// Chains are followed from start to end: conditions are not evaluated, as the race state they
-/// test is not here yet, and no shipped tunnel event sits behind one (`tests/driving.rs`).
+/// The beacons of the forward direction that have event chains.
 #[must_use]
 pub(crate) fn scripted_beacons(track: &Track) -> Vec<ScriptedBeacon> {
     let Some(file) = &track.forward.beacons else {
         return Vec::new();
     };
-    let chain_effect = |first: Option<usize>| {
-        let mut effect = None;
-        let mut at = first;
-        while let Some(event) = at.and_then(|index| file.events.get(index)) {
-            match track.event_types.get(event.kind).map(String::as_str) {
-                Some(ENTER) => effect = Some(TunnelEvent::Enter),
-                Some(LEAVE) => effect = Some(TunnelEvent::Leave),
-                _ => {}
-            }
-            at = event.next;
-        }
-        effect
-    };
     let scripted = |(index, beacon): (usize, &Beacon)| {
-        let has_chain = beacon.event_forward.is_some() || beacon.event_backward.is_some();
-        has_chain.then_some(ScriptedBeacon {
+        let chains = [
+            beacon.event_forward.is_some(),
+            beacon.event_backward.is_some(),
+        ];
+        chains.contains(&true).then_some(ScriptedBeacon {
             index,
             corners: beacon.corners,
             normal: beacon.normal,
-            forward: chain_effect(beacon.event_forward),
-            backward: chain_effect(beacon.event_backward),
-            chains: [
-                beacon.event_forward.is_some(),
-                beacon.event_backward.is_some(),
-            ],
+            chains,
         })
     };
     file.beacons
@@ -142,20 +117,11 @@ impl ScriptedBeacon {
             && z <= third.z;
         inside.then_some(direction)
     }
-
-    /// The tunnel event of a crossing, if its chain has one.
-    #[must_use]
-    pub fn tunnel_event(&self, direction: CrossingDirection) -> Option<TunnelEvent> {
-        match direction {
-            CrossingDirection::Forward => self.forward,
-            CrossingDirection::Backward => self.backward,
-        }
-    }
 }
 
 impl Car {
-    /// Notes the beacons the chassis crossed, and runs their tunnel events. A tick can cross twice:
-    /// in its own step, and when a respawn puts the car back.
+    /// Notes the beacons the chassis crossed. A tick can cross twice: in its own step, and when a
+    /// respawn puts the car back.
     pub(crate) fn cross_beacons(&mut self, world: &crate::CollisionWorld, from: FixedVec3) {
         let to = self.parts[CHASSIS].pos;
         for beacon in world.beacons.iter().filter(|b| b.near(from)) {
@@ -169,11 +135,6 @@ impl Car {
                 beacon: beacon.index,
                 direction,
             });
-            match beacon.tunnel_event(direction) {
-                Some(TunnelEvent::Enter) => self.in_tunnel = true,
-                Some(TunnelEvent::Leave) => self.in_tunnel = false,
-                None => {}
-            }
         }
     }
 }

@@ -88,22 +88,23 @@ pub(super) fn parse_event_types(r: &mut Reader<'_>) -> Result<(Vec<String>, Vec<
     Ok((names, parameters))
 }
 
-/// Macros (`.mev`): chains that other events run by number.
+/// Macros (`.mev`): chains that `Macro` events run by number. The lists after the chains are the
+/// parameters of the events that change them: each names macros, by number.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Macros {
     /// The events of all macro chains.
     pub events: Vec<TrackEvent>,
-    /// Per macro, its first event.
+    /// Per macro, its first event: the `Macro` events' parameters.
     pub chains: Vec<i32>,
-    /// Macros run when the race is set up.
+    /// The `Init Macro` events' parameters.
     pub init: Vec<i32>,
-    /// Macros enabled at the start.
+    /// The `Active Macro` events' parameters.
     pub enabled: Vec<i32>,
-    /// Macros disabled at the start.
+    /// The `Desactive Macro` events' parameters.
     pub disabled: Vec<i32>,
-    /// Replacement pairs.
+    /// The `Remplace Macro` events' parameters: the second macro takes the first's chain.
     pub replace: Vec<(i32, i32)>,
-    /// Swap pairs.
+    /// The `Echange Macros` events' parameters: the two swap chains.
     pub swap: Vec<(i32, i32)>,
 }
 

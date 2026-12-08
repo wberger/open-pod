@@ -3,12 +3,10 @@ use std::collections::{BTreeSet, HashSet};
 
 use glam::{Mat4, Vec3};
 use open_pod_formats::common::{FaceFill, FaceIndices, Mesh, Shading};
-use open_pod_formats::track::{
-    AnimationFile, AnimationPlacement, Animations, Track, WRONG_WAY_ANIMATION,
-};
+use open_pod_formats::track::{AnimationFile, Animations, Track, WRONG_WAY_ANIMATION};
 use open_pod_math::{FixedMat3, FixedVec3};
 
-use crate::animation::{AnimatedFaces, AnimatedObject, Playback, variant_of_key};
+use crate::animation::{AnimatedFaces, AnimatedObject, variant_of_key};
 use crate::light::{self, ObjectLight, RenderProfile};
 use crate::light_source::{self, LightSource};
 use crate::sky::SkyView;
@@ -39,8 +37,6 @@ pub struct TrackLayer {
     pub mesh: TriMesh,
 }
 
-/// The event that restarts an animation.
-const RESTART_EVENT: &str = "Relance Anim";
 /// Raw colour of the 3dfx build's flat stand-in faces.
 const WHITE: u32 = 0xFF_FFFF;
 /// The route's atlas.
@@ -164,7 +160,6 @@ impl TrackScene {
         let animated_objects = track.animations.as_ref().map_or_else(Vec::new, |anims| {
             build_animated_objects(
                 anims,
-                &track.event_types,
                 &atlases,
                 &chapters,
                 object_light,
@@ -379,7 +374,6 @@ impl SectorLights {
 /// Every object of every placed animation, except the wrong-way sign (a HUD element).
 fn build_animated_objects(
     anims: &Animations,
-    event_types: &[String],
     atlases: &[TextureAtlas],
     chapters: &[(String, usize)],
     object_light: ObjectLight,
@@ -387,16 +381,16 @@ fn build_animated_objects(
     profile: RenderProfile,
 ) -> Vec<AnimatedObject> {
     let mut out = Vec::new();
+    let mut counted = 0..;
     for (list, placements) in anims.placements.iter().enumerate() {
         let lights = sector_lights.for_list(list);
-        for placement in placements {
+        for (placement, index) in placements.iter().zip(&mut counted) {
             let file = &anims.files[placement.descriptor];
             if file.file.eq_ignore_ascii_case(WRONG_WAY_ANIMATION) {
                 continue;
             }
             let base = (placement.position, placement.rotation);
             let frames = usize::try_from(file.frame_count).unwrap_or(0).max(1);
-            let playback = playback(anims, event_types, placement, file.frame_count);
             let light = PartLight {
                 atlases,
                 object_light,
@@ -408,8 +402,7 @@ fn build_animated_objects(
                     atlas: part.atlas,
                     mesh: part.mesh,
                     poses: part.poses,
-                    frames_per_second: 2f32.powi(placement.speed),
-                    playback,
+                    placement: index,
                     // List 0 is global, list `1 + s` sector `s`.
                     sector: list.checked_sub(1),
                 });
@@ -526,28 +519,6 @@ fn triangles_first(file: &AnimationFile) -> AnimationFile {
             .sort_by_key(|face| matches!(face.indices, FaceIndices::Quad(_)));
     }
     file
-}
-
-/// Loops when a `Relance Anim` sits within its frames; the game drops a restart beyond the last
-/// frame, so the animation plays once (ROAD70's propeller: frame 118 of 59).
-fn playback(
-    anims: &Animations,
-    event_types: &[String],
-    placement: &AnimationPlacement,
-    frame_count: i32,
-) -> Playback {
-    let restarts = placement.frame_events.iter().any(|e| {
-        (0..frame_count).contains(&e.frame)
-            && e.event
-                .and_then(|i| anims.events.get(i))
-                .and_then(|event| event_types.get(event.kind))
-                .is_some_and(|name| name == RESTART_EVENT)
-    });
-    if restarts {
-        Playback::Loop
-    } else {
-        Playback::Once
-    }
 }
 
 /// The 3dfx build's stand-in for a part without its chapter: flat faces of colour `0xFFFFFF`.

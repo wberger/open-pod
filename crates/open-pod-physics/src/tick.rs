@@ -5,6 +5,7 @@ use crate::car::{CHASSIS, Car, FaceRef, PARTS, WHEELS};
 use crate::gearbox::{Driver, REVERSE};
 use crate::graph::Graph;
 use crate::input::{AnalogControls, Axis, Input};
+use crate::script::WrongWayCheck;
 use crate::skid::Rolling;
 use crate::world::{CollisionWorld, FaceShape};
 
@@ -128,7 +129,7 @@ impl Car {
         let chassis_before = self.parts[CHASSIS].pos;
         let axes_before = self.rot;
         self.sound_events.clear();
-        self.crossings.clear();
+        self.clear_crossings();
 
         let mut input = input;
         if self.held_at_start {
@@ -218,7 +219,10 @@ impl Car {
         self.cross_beacons(world, chassis_before);
         self.update_sounds();
         self.check_stuck(world, dt);
-        self.update_graph_position(world);
+        // `Wrong-Way OFF` leaves the car out of the checks, its graph place too.
+        if self.wrong_way_check == WrongWayCheck::On {
+            self.update_graph_position(world);
+        }
         self.drift_smoke();
     }
 

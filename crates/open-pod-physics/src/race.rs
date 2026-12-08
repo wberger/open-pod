@@ -6,14 +6,13 @@
 //!   (P-Chrono Tour)             (P-Chrono Inter, only the expected beacon counts)
 //! ```
 
-use std::collections::HashMap;
 use std::ops::Range;
 
-use open_pod_formats::track::{Track, TrackEvent};
+use open_pod_formats::track::Track;
 use open_pod_math::{Fixed, FixedVec3};
 
-use crate::beacons::{BeaconCrossing, CrossingDirection};
 use crate::graph::{Graph, GraphPosition};
+use crate::script::{Action, Effect, Timing};
 
 /// Laps of a race unless set otherwise.
 pub const DEFAULT_LAPS: u8 = 3;
@@ -25,18 +24,6 @@ const SIDE_BY_SIDE: Fixed = Fixed::from_int(60);
 const OTHER_LEVEL: Fixed = Fixed::from_int(5);
 /// Seconds from the last finish to the end of the race.
 const END_COUNTDOWN: Fixed = Fixed::from_int(3);
-/// Event types, by their names in the tracks.
-const CHECKPOINT: &str = "P-Chrono Inter";
-const LAP_LINE: &str = "P-Chrono Tour";
-/// A chain longer than this loops.
-const LONGEST_CHAIN: usize = 256;
-
-/// A timing event of a chain. The backward events do nothing for a human.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Timing {
-    Checkpoint,
-    LapLine,
-}
 
 /// What kind of run a race is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +74,6 @@ pub struct Race {
     sectors: usize,
     /// Per sector, the beacon that ends it; the last ends at the lap line.
     sector_ends: Vec<usize>,
-    timing: HashMap<(usize, CrossingDirection), Vec<Timing>>,
     /// Seconds since the start.
     pub clock: Fixed,
     /// The player.
@@ -115,25 +101,11 @@ impl Race {
             .map(|s| file.sector_starts.get(s + 1).copied().unwrap_or(usize::MAX))
             .collect();
 
-        let mut timing = HashMap::new();
-        for (index, beacon) in file.beacons.iter().enumerate() {
-            for (direction, first) in [
-                (CrossingDirection::Forward, beacon.event_forward),
-                (CrossingDirection::Backward, beacon.event_backward),
-            ] {
-                let list = chain_timing(track, &file.events, first);
-                if !list.is_empty() {
-                    timing.insert((index, direction), list);
-                }
-            }
-        }
-
         Some(Self {
             laps,
             kind,
             sectors,
             sector_ends,
-            timing,
             clock: Fixed::ZERO,
             progress: Progress {
                 lap: 0,
@@ -177,21 +149,15 @@ impl Race {
             .then(|| self.progress.lap_times.len() + 1)
     }
 
-    /// One tick of the race, after the car's: its crossings count at the clock before the tick's
-    /// time is added, as the game adds it after the frame.
-    pub fn update(&mut self, crossings: &[BeaconCrossing], dt: Fixed) {
+    /// One tick of the race, after the car's: the timing events of its crossings count at the
+    /// clock before the tick's time is added, as the game adds it after the frame.
+    pub fn update(&mut self, effects: &[Effect], dt: Fixed) {
         self.messages.clear();
-        for &crossing in crossings {
-            let events = self
-                .timing
-                .get(&(crossing.beacon, crossing.direction))
-                .cloned()
-                .unwrap_or_default();
-            for event in events {
-                match event {
-                    Timing::Checkpoint => self.checkpoint(crossing.beacon),
-                    Timing::LapLine => self.lap_line(),
-                }
+        for effect in effects {
+            match effect.action {
+                Action::Timing(Timing::Checkpoint) => self.checkpoint(effect.crossing.beacon),
+                Action::Timing(Timing::LapLine) => self.lap_line(),
+                _ => {}
             }
         }
         self.clock += dt;
@@ -644,26 +610,10 @@ impl Ranking {
     }
 }
 
-fn chain_timing(track: &Track, events: &[TrackEvent], first: Option<usize>) -> Vec<Timing> {
-    let mut out = Vec::new();
-    let mut at = first;
-    for _ in 0..LONGEST_CHAIN {
-        let Some(event) = at.and_then(|index| events.get(index)) else {
-            break;
-        };
-        match track.event_types.get(event.kind).map(String::as_str) {
-            Some(CHECKPOINT) => out.push(Timing::Checkpoint),
-            Some(LAP_LINE) => out.push(Timing::LapLine),
-            _ => {}
-        }
-        at = event.next;
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::beacons::{BeaconCrossing, CrossingDirection};
 
     const TICK: Fixed = Fixed::from_raw(0x444);
     const LINE: usize = 35;
@@ -676,17 +626,11 @@ mod tests {
     }
 
     fn run(laps: u8, kind: RunKind) -> Race {
-        let timing = [(LINE, Timing::LapLine)]
-            .into_iter()
-            .chain(CHECKPOINTS.map(|b| (b, Timing::Checkpoint)))
-            .map(|(beacon, event)| ((beacon, CrossingDirection::Forward), vec![event]))
-            .collect();
         Race {
             laps,
             kind,
             sectors: 4,
             sector_ends: vec![40, 32, 0, usize::MAX],
-            timing,
             clock: Fixed::ZERO,
             progress: Progress {
                 lap: 0,
@@ -705,10 +649,19 @@ mod tests {
         }
     }
 
-    fn cross(beacon: usize) -> [BeaconCrossing; 1] {
-        [BeaconCrossing {
-            beacon,
-            direction: CrossingDirection::Forward,
+    /// BELTANE's timing: the line's chain and the checkpoints'.
+    fn cross(beacon: usize) -> [Effect; 1] {
+        let timing = if beacon == LINE {
+            Timing::LapLine
+        } else {
+            Timing::Checkpoint
+        };
+        [Effect {
+            crossing: BeaconCrossing {
+                beacon,
+                direction: CrossingDirection::Forward,
+            },
+            action: Action::Timing(timing),
         }]
     }
 
@@ -885,20 +838,6 @@ mod tests {
         drive(&mut race, 10, CHECKPOINTS[0]);
         assert_eq!(race.progress.lap, 0);
         assert_eq!(race.progress.sector, 0);
-    }
-
-    #[test]
-    fn crossing_the_line_backwards_changes_nothing() {
-        let mut race = race(3);
-        drive(&mut race, 10, LINE);
-        race.update(
-            &[BeaconCrossing {
-                beacon: LINE,
-                direction: CrossingDirection::Backward,
-            }],
-            TICK,
-        );
-        assert_eq!(race.progress.lap, 1);
     }
 
     #[test]

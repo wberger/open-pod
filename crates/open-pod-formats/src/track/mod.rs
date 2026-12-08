@@ -45,9 +45,9 @@ impl TrackDirection {
 }
 
 pub use animation::{
-    AnimatedFace, AnimationFile, AnimationKey, AnimationPlacement, Animations, FaceList,
-    FrameEvent, LoopFrames, ObjectTrack, TextureAnimation, TextureAnimations, TextureKey,
-    WRONG_WAY_ANIMATION,
+    AnimatedFace, AnimationFile, AnimationKey, AnimationMotion, AnimationPlacement, AnimationStart,
+    Animations, FaceList, FrameEvent, LoopFrames, ObjectTrack, TextureAnimation, TextureAnimations,
+    TextureKey, WRONG_WAY_ANIMATION,
 };
 pub use competitors::{Attack, Competitor};
 pub use direction::{
@@ -242,8 +242,9 @@ impl MainSection {
         } else {
             None
         };
-        let animations = if is_present(&r.pstring()?) {
-            Some(Animations::parse(r, sectors, variant)?)
+        let name = r.pstring()?;
+        let animations = if is_present(&name) {
+            Some(Animations::parse(r, name, sectors, variant)?)
         } else {
             None
         };

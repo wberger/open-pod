@@ -8,8 +8,9 @@ use open_pod_data::{DirSource, GameData, locate_data_dir};
 use open_pod_formats::AssetVariant;
 use open_pod_math::{Fixed, FixedVec3};
 use open_pod_physics::{
-    BeaconCrossing, CHASSIS, Camera, Car, CollisionWorld, CrossingDirection, Difficulty, Input,
-    Setup, TICK_DT, TunnelEvent, WHEELS, box_extents,
+    Action, BeaconCrossing, CHASSIS, Camera, Car, CollisionWorld, CrossingDirection, Difficulty,
+    Input, Racer, RacerKind, Script, ScriptState, Scripting, Setup, TICK_DT, TunnelEvent, WHEELS,
+    box_extents,
 };
 
 const REVERSE: u8 = 8;
@@ -383,22 +384,45 @@ fn the_camera_is_steady_on_the_overpass() {
 /// switches the state, and backward crossings switch it back.
 #[test]
 fn tunnel_beacons_switch_the_tunnel_state() {
-    let Some((fresh, world)) = start() else {
+    let (Some((fresh, world)), Some(script)) = (start(), beltane_script()) else {
         return;
     };
-    let tunnel = world.beacons.iter().filter(|b| b.forward.is_some());
-    assert!(tunnel.clone().count() > 0, "BELTANE has a tunnel");
-    for beacon in tunnel {
+    let racer = Racer {
+        kind: RacerKind::Human,
+        lap: 1,
+    };
+    let tunnel_event = |beacon: usize| {
+        let crossing = BeaconCrossing {
+            beacon,
+            direction: CrossingDirection::Forward,
+        };
+        let mut state = ScriptState::new(&script);
+        (script.crossing(crossing, racer, &mut state).into_iter()).find_map(|action| match action {
+            Action::Tunnel(event) => Some(event),
+            _ => None,
+        })
+    };
+    let tunnel: Vec<_> = (world.beacons.iter())
+        .filter_map(|b| Some((b, tunnel_event(b.index)?)))
+        .collect();
+    assert!(!tunnel.is_empty(), "BELTANE has a tunnel");
+    for (beacon, event) in tunnel {
         let [a, _, c, _] = beacon.corners;
         let centre = FixedVec3::new((a.x + c.x).sar(1), (a.y + c.y).sar(1), (a.z + c.z).sar(1));
         let mut car = fresh.clone();
-        car.in_tunnel = beacon.forward == Some(TunnelEvent::Leave);
+        car.in_tunnel = event == TunnelEvent::Leave;
+        let mut state = ScriptState::new(&script);
         let mut crossed = Vec::new();
         let flat = FixedVec3::new(beacon.normal.x, beacon.normal.y, Fixed::ZERO);
         let before = centre - flat.scale(f_int(12));
         car.place(before, flat, &world);
         for _ in 0..240 {
             run(&mut car, &world, Input::ACCELERATE, 1);
+            let mut scripting = Scripting {
+                script: &script,
+                state: &mut state,
+            };
+            scripting.run_crossings(&mut car, racer, world.graph.as_ref());
             crossed.extend(car.crossings.iter().copied());
         }
         // The event chains that run come from the crossings: this beacon, forward, once.
@@ -411,60 +435,26 @@ fn tunnel_beacons_switch_the_tunnel_state() {
             1,
             "{crossed:?}"
         );
-        println!(
-            "beacon at {:?} normal {:?} forward {:?}: in tunnel {}",
-            centre.to_f32_array(),
-            beacon.normal.to_f32_array(),
-            beacon.forward,
-            car.in_tunnel
-        );
         assert_eq!(
             car.in_tunnel,
-            beacon.forward == Some(TunnelEvent::Enter),
+            event == TunnelEvent::Enter,
             "beacon at {:?}",
             centre.to_f32_array()
         );
     }
 }
 
-fn f_int(value: i32) -> Fixed {
-    Fixed::from_int(value)
+fn beltane_script() -> Option<Script> {
+    let data = GameData::new(DirSource::new(locate_data_dir(None)?));
+    let tracks = data.tracks(AssetVariant::Voodoo).ok()?;
+    let track = data
+        .load_track(tracks.iter().find(|t| t.id == "BELTANE")?)
+        .ok()?;
+    Some(Script::new(&track))
 }
 
-/// Every track's tunnel events are reachable without evaluating conditions: none sits between
-/// `DEBUT-COND` and `FIN-COND`, so the state can follow them without the race logic.
-#[test]
-fn no_tunnel_event_is_conditional() {
-    let Some(root) = locate_data_dir(None) else {
-        return;
-    };
-    let data = GameData::new(DirSource::new(root));
-    for entry in data.tracks(AssetVariant::Voodoo).expect("track list") {
-        let track = data.load_track(&entry).expect("track");
-        let Some(file) = &track.forward.beacons else {
-            continue;
-        };
-        let name = |event: &open_pod_formats::track::TrackEvent| {
-            track.event_types.get(event.kind).map_or("", String::as_str)
-        };
-        for beacon in &file.beacons {
-            for first in [beacon.event_forward, beacon.event_backward] {
-                let mut depth = 0;
-                let mut at = first;
-                while let Some(event) = at.and_then(|i| file.events.get(i)) {
-                    match name(event) {
-                        "DEBUT-COND" => depth += 1,
-                        "FIN-COND" => depth -= 1,
-                        "Tunnel Entree" | "Tunnel Sortie" => {
-                            assert_eq!(depth, 0, "{}: conditional tunnel event", entry.id);
-                        }
-                        _ => {}
-                    }
-                    at = event.next;
-                }
-            }
-        }
-    }
+fn f_int(value: i32) -> Fixed {
+    Fixed::from_int(value)
 }
 
 /// The shadow lies on the road under the car, also where another road runs below.

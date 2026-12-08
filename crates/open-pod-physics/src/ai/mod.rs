@@ -22,11 +22,11 @@ use open_pod_math::{Fixed, FixedVec3};
 
 pub use lines::AiTrack;
 
-use crate::beacons::{BeaconCrossing, CrossingDirection};
 use crate::car::{CHASSIS, Car};
 use crate::gearbox::{Driver, REVERSE};
 use crate::graph::{Graph, GraphPosition};
 use crate::input::{AnalogControls, Input};
+use crate::script::{Action, DriverEvent, Effect, Racer, RacerKind, Scripting};
 use crate::setup::Difficulty;
 use crate::world::CollisionWorld;
 use brain::{Choice, Handler, Mind, Seen};
@@ -180,13 +180,14 @@ impl AiDriver {
         self.target
     }
 
-    /// One tick of car `me`.
+    /// One tick of car `me`; the chains of its crossings run then.
     pub fn drive(
         &mut self,
         me: usize,
         cars: &mut [Car],
         race: &RaceView<'_>,
         shared: &mut AiShared,
+        scripting: &mut Scripting<'_>,
         dt: Fixed,
     ) {
         let world = race.world;
@@ -197,12 +198,17 @@ impl AiDriver {
         let car = &mut cars[me];
         let before = car.parts[CHASSIS].pos;
         car.step(input, AnalogControls::DIGITAL, world, dt, Driver::Computer);
+        let racer = Racer {
+            kind: RacerKind::Computer,
+            lap: race.standings.get(me).map_or(0, |s| s.lap),
+        };
+        scripting.run_crossings(car, racer, world.graph.as_ref());
         self.follow(me, cars, race, before, dt);
     }
 
     /// An autopilot's half of [`Self::drive`]: the controls for car `me`, its wheels steered,
-    /// without the rubber band. The car ticks itself ([`Car::tick_steered`]), then
-    /// [`Self::follow`] runs. Not in the game: it drives the player's car for tests.
+    /// without the rubber band. The car ticks itself ([`Car::tick_steered`]), its crossings' chains
+    /// run ([`Scripting::run_crossings`]), then [`Self::follow`] runs. Not in the game: it drives the player's car for tests.
     pub fn steer(
         &mut self,
         me: usize,
@@ -215,8 +221,8 @@ impl AiDriver {
         held_at_start(&cars[me], input)
     }
 
-    /// After car `me`'s tick, which began at chassis position `before`: the stuck check and
-    /// the line's progress at the crossings.
+    /// After car `me`'s tick, which began at chassis position `before`, and its crossings' chains:
+    /// the stuck check and the line's progress at the crossings.
     pub fn follow(
         &mut self,
         me: usize,
@@ -227,8 +233,7 @@ impl AiDriver {
     ) {
         let car = &cars[me];
         self.detect_stuck(car, before, dt);
-        let crossings = car.crossings.clone();
-        self.on_crossings(me, car, &crossings, race);
+        self.on_crossings(me, car, &car.effects, race);
     }
 
     /// "GO!": the stuck timer starts afresh, whatever the countdown's standstill made of it.
@@ -424,28 +429,32 @@ impl AiDriver {
         }
     }
 
-    /// The section, constraint and pit events of crossed beacons. `me` is the driver's racer.
-    pub fn on_crossings(
-        &mut self,
-        me: usize,
-        car: &Car,
-        crossings: &[BeaconCrossing],
-        race: &RaceView<'_>,
-    ) {
+    /// The section, constraint and pit events of crossed beacons, in chain order. `me` is the
+    /// driver's racer.
+    pub fn on_crossings(&mut self, me: usize, car: &Car, effects: &[Effect], race: &RaceView<'_>) {
         let (track, graph) = (race.track, race.world.graph.as_ref());
-        for crossing in crossings {
-            let chain = (crossing.beacon, crossing.direction);
-            if let Some(&section) = track.section_events.get(&chain) {
-                self.enter_section(car, section, track, graph);
-            }
-            if crossing.direction == CrossingDirection::Forward
-                && let Some(&constraint) = track.constraint_events.get(&crossing.beacon)
-                && constraint != 0
-            {
-                self.state = constraint;
-            }
-            if let Some(&section) = track.pit_events.get(&chain) {
-                self.consider_pit(me, car, section, race);
+        for effect in effects {
+            let Action::Driver(event, at) = effect.action else {
+                continue;
+            };
+            match event {
+                DriverEvent::Section => {
+                    if let Some(&section) = track.section_events.get(&at) {
+                        self.enter_section(car, section, track, graph);
+                    }
+                }
+                DriverEvent::Constraint => {
+                    if let Some(&constraint) = track.constraint_events.get(&at)
+                        && constraint != 0
+                    {
+                        self.state = constraint;
+                    }
+                }
+                DriverEvent::PitDecision => {
+                    if let Some(&section) = track.pit_events.get(&at) {
+                        self.consider_pit(me, car, section, race);
+                    }
+                }
             }
         }
     }

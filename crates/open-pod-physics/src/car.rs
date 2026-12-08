@@ -7,6 +7,7 @@ use crate::collide::Hull;
 use crate::damage::{Damage, DamageMode, WheelBase};
 use crate::gearbox::Shift;
 use crate::graph::GraphPosition;
+use crate::script::{Effect, WrongWayCheck};
 use crate::skid::SkidMarks;
 use crate::smoke::TyreSmoke;
 use crate::sound::{CarSoundEvent, SoundState};
@@ -265,8 +266,15 @@ pub struct Car {
     pub(crate) held_at_start: bool,
     /// The beacons the last tick crossed, whose event chains run now.
     pub crossings: Vec<BeaconCrossing>,
+    /// What the crossings' chains do, in order, once [`crate::Scripting::run_crossings`] ran
+    /// them.
+    pub effects: Vec<Effect>,
+    /// The crossings whose chains ran.
+    pub(crate) scripted: usize,
     /// Checks of the track graph in a row driven the wrong way.
     pub wrong_way: u32,
+    /// Whether the wrong-way checks run (`Wrong-Way ON/OFF`).
+    pub wrong_way_check: WrongWayCheck,
     /// The last check found the car going along the track: then one agreeing
     /// direction is enough for the next.
     pub(crate) going_forward: bool,
@@ -418,7 +426,10 @@ impl Car {
             in_tunnel: false,
             held_at_start: false,
             crossings: Vec::new(),
+            effects: Vec::new(),
+            scripted: 0,
             wrong_way: 0,
+            wrong_way_check: WrongWayCheck::On,
             going_forward: true,
             graph_position: None,
             graph_checked_at: FixedVec3::ZERO,
