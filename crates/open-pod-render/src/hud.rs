@@ -20,14 +20,18 @@ use open_pod_hud::{
 use open_pod_mesh::RgbaImage;
 use raylib::prelude::*;
 
-use crate::{Filtering, GpuTexture, RenderError, Viewport};
+use crate::{Filtering, GpuTexture, RenderError, SpriteShader, Viewport};
 
 /// Palette index 0 is see-through.
 const TRANSPARENT: u8 = 0;
 
+/// Glyph pages by chapter name and page index.
+type Pages = HashMap<(String, usize), GpuTexture>;
+
 /// The HUD's glyph pages in GPU memory.
 pub struct GpuHud {
-    pages: HashMap<(String, usize), GpuTexture>,
+    pages: Pages,
+    sprites: SpriteShader,
 }
 
 impl GpuHud {
@@ -56,14 +60,17 @@ impl GpuHud {
                 pages.insert((chapter.name.clone(), index), texture);
             }
         }
-        Ok(Self { pages })
+        Ok(Self {
+            pages,
+            sprites: SpriteShader::load(rl, thread),
+        })
     }
 
     /// Draws a frame of a seat's layout into a view: the map's lines, then the
     /// texts.
     pub fn draw(
-        &self,
-        d: &mut impl RaylibDraw,
+        &mut self,
+        d: &mut (impl RaylibDraw + RaylibShaderModeExt),
         view: Viewport,
         seat: Seat,
         fonts: &HudFonts,
@@ -71,6 +78,7 @@ impl GpuHud {
     ) {
         let (left, top) = (view.x as f32, view.y as f32);
         let scale = scale(view, seat);
+        let mut d = self.sprites.begin(d);
 
         // The map sits at the left; a line is a layout pixel thick, as Glide's.
         let at = |(x, y): (i32, i32)| Vector2::new(left + x as f32 * scale, top + y as f32 * scale);
@@ -88,24 +96,61 @@ impl GpuHud {
             let tint = Color::new(OPAQUE, OPAQUE, OPAQUE, text.opacity);
             let text_at = (text.font, text.x, text.y, text.size);
             let offset = placement(view, seat, (text.anchor, text.edge));
-            self.draw_text(d, fonts, text_at, &text.text, offset, tint);
+            draw_glyphs(
+                &self.pages,
+                &mut d,
+                fonts,
+                text_at,
+                &text.text,
+                offset,
+                tint,
+            );
         }
     }
 
     /// Draws a text standing on `(x, y)` of the layout, placed on the screen at
     /// `offset + layout · scale`.
     pub fn draw_text(
+        &mut self,
+        d: &mut (impl RaylibDraw + RaylibShaderModeExt),
+        fonts: &HudFonts,
+        at: (FontId, i32, i32, TextSize),
+        text: &[u8],
+        offset: (f32, f32, f32),
+        tint: Color,
+    ) {
+        let mut d = self.sprites.begin(d);
+        draw_glyphs(&self.pages, &mut d, fonts, at, text, offset, tint);
+    }
+
+    /// As [`Self::draw_text`], within a [`SpriteShader`]'s mode already begun.
+    pub(crate) fn draw_text_shaded(
         &self,
         d: &mut impl RaylibDraw,
         fonts: &HudFonts,
-        (font, x, y, size): (FontId, i32, i32, TextSize),
+        at: (FontId, i32, i32, TextSize),
         text: &[u8],
-        (left, top, scale): (f32, f32, f32),
+        offset: (f32, f32, f32),
         tint: Color,
     ) {
+        draw_glyphs(&self.pages, d, fonts, at, text, offset, tint);
+    }
+}
+
+/// [`GpuHud::draw_text`]'s glyphs, with whatever shader is on.
+fn draw_glyphs(
+    pages: &Pages,
+    d: &mut impl RaylibDraw,
+    fonts: &HudFonts,
+    (font, x, y, size): (FontId, i32, i32, TextSize),
+    text: &[u8],
+    (left, top, scale): (f32, f32, f32),
+    tint: Color,
+) {
+    {
         let chapter = &fonts.get(font).chapter;
         for placed in fonts.place(font, x, y, text, size) {
-            let Some(page) = self.pages.get(&(chapter.clone(), placed.glyph.page)) else {
+            let Some(page) = pages.get(&(chapter.clone(), placed.glyph.page)) else {
                 continue;
             };
             let glyph = placed.glyph;

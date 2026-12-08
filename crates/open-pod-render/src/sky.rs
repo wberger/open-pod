@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use crate::sprite::SPRITE_VS;
 use glam::{Mat4, Vec2, Vec3};
 use open_pod_mesh::TriMesh;
 use open_pod_mesh::glide_flare::{RAY_GREY, RAY_START_ALPHA, Ray, Sprite};
@@ -193,8 +194,8 @@ void main() {
 
 /// The 3dfx flare sprites: `grColorCombine` gives `texel·a + rgb`, and the colour key is on, so
 /// black texels add nothing at all.
-const GLIDE_FLARE_FS: &str = r"#version 330
-in vec2 fragTexCoord;
+pub(crate) const GLIDE_FLARE_FS: &str = r"#version 330
+centroid in vec2 fragTexCoord;
 in vec4 fragColor;
 uniform sampler2D texture0;
 out vec4 finalColor;
@@ -259,7 +260,8 @@ impl GpuSky {
             .as_ref()
             .map(|page| {
                 let texture = GpuTexture::upload(rl, thread, page, Filtering::Bilinear)?;
-                let shader = rl.load_shader_from_memory(thread, None, Some(GLIDE_FLARE_FS));
+                let shader =
+                    rl.load_shader_from_memory(thread, Some(SPRITE_VS), Some(GLIDE_FLARE_FS));
                 Ok::<_, RenderError>((texture, shader))
             })
             .transpose()?;

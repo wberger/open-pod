@@ -16,7 +16,7 @@ in vec4 vertexColor;
 uniform mat4 mvp;
 uniform mat4 matView;
 uniform mat4 matModel;
-out vec2 fragTexCoord;
+centroid out vec2 fragTexCoord;
 out vec4 fragColor;
 out float fragDepth;
 void main() {
@@ -37,7 +37,7 @@ void main() {
 /// set-up's far plane, and the track's far plane clips (`open_pod_mesh::light`). The fog term is added to `s` *(exact for textured
 /// faces, whose vertex colour is a grey light value)*.
 pub(crate) const TRACK_FS: &str = r"#version 330
-in vec2 fragTexCoord;
+centroid in vec2 fragTexCoord;
 in vec4 fragColor;
 in float fragDepth;
 uniform sampler2D texture0;
@@ -84,7 +84,7 @@ void main() {
 /// Vertex shader of the 3dfx mirror faces: the vertex light (`light::mirror_light`), in the game
 /// view fogged by its depth, gives the grey (`light::mirror_grey`), interpolated as Glide does. The
 /// fog only takes the grey: the texel stays.
-const MIRROR_VS: &str = r"#version 330
+pub(crate) const MIRROR_VS: &str = r"#version 330
 in vec3 vertexPosition;
 in vec2 vertexTexCoord;
 in vec4 vertexColor;
@@ -95,7 +95,7 @@ uniform int gameView;
 uniform float fogStart;
 uniform float fogRate;
 uniform float lightStep;
-out vec2 fragTexCoord;
+centroid out vec2 fragTexCoord;
 out vec4 fragColor;
 out float fragDepth;
 const float MAX_LIGHT = 16382.0;
@@ -116,8 +116,8 @@ void main() {
 /// Fragment shader of the 3dfx mirror faces: `texel·α + grey`, blended with α over black. The
 /// game's blend sees only black and the reflected cars there, and the viewer has no cars, so the
 /// result is opaque.
-const MIRROR_FS: &str = r"#version 330
-in vec2 fragTexCoord;
+pub(crate) const MIRROR_FS: &str = r"#version 330
+centroid in vec2 fragTexCoord;
 in vec4 fragColor;
 in float fragDepth;
 uniform sampler2D texture0;
@@ -136,8 +136,8 @@ void main() {
 
 /// Fragment shader of the wrong-way sign, PODX3DFX's pass 0xB (`open_pod_mesh::light::sign_color`):
 /// `texel·α + rgb`, blended over the view by α.
-const SIGN_FS: &str = r"#version 330
-in vec2 fragTexCoord;
+pub(crate) const SIGN_FS: &str = r"#version 330
+centroid in vec2 fragTexCoord;
 in vec4 fragColor;
 uniform sampler2D texture0;
 out vec4 finalColor;

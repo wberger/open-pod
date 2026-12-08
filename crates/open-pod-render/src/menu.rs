@@ -12,7 +12,7 @@ use open_pod_hud::{HudFonts, OPAQUE};
 use open_pod_mesh::RgbaImage;
 use raylib::prelude::*;
 
-use crate::{Filtering, GpuHud, GpuTexture, RenderError};
+use crate::{Filtering, GpuHud, GpuTexture, RenderError, SpriteShader};
 
 const SCREEN_WIDTH: f32 = menu::SCREEN_WIDTH as f32;
 const SCREEN_HEIGHT: f32 = menu::SCREEN_HEIGHT as f32;
@@ -24,6 +24,7 @@ pub struct GpuMenu {
     previews: HashMap<i32, GpuTexture>,
     /// The current menu's screen file: its id and pictures.
     screen: Option<(i32, HashMap<i32, GpuTexture>)>,
+    sprites: SpriteShader,
 }
 
 impl GpuMenu {
@@ -42,6 +43,7 @@ impl GpuMenu {
             glyphs: GpuHud::upload(rl, thread, fonts)?,
             previews,
             screen: None,
+            sprites: SpriteShader::load(rl, thread),
         })
     }
 
@@ -69,12 +71,13 @@ impl GpuMenu {
 
     /// Draws a frame on a screen of `(width, height)` pixels.
     pub fn draw(
-        &self,
-        d: &mut (impl RaylibDraw + RaylibBlendModeExt),
+        &mut self,
+        d: &mut (impl RaylibDraw + RaylibBlendModeExt + RaylibShaderModeExt),
         (width, height): (i32, i32),
         fonts: &HudFonts,
         frame: &MenuFrame,
     ) {
+        let d = &mut self.sprites.begin(d);
         let (left, top, scale) = layout((width, height));
         let white = Color::new(OPAQUE, OPAQUE, OPAQUE, OPAQUE);
 
@@ -131,7 +134,7 @@ impl GpuMenu {
 
         for text in &frame.texts {
             let at = (text.font, text.x, text.y, text.size);
-            self.glyphs.draw_text(
+            self.glyphs.draw_text_shaded(
                 d,
                 fonts,
                 at,
@@ -156,7 +159,7 @@ impl GpuMenu {
 
         if let Some(cursor) = &frame.cursor {
             let at = (cursor.font, cursor.x, cursor.y, cursor.size);
-            self.glyphs.draw_text(
+            self.glyphs.draw_text_shaded(
                 d,
                 fonts,
                 at,

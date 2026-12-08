@@ -19,7 +19,7 @@ use open_pod_formats::still::Bitmap;
 use open_pod_hud::OPAQUE;
 use open_pod_menu::Showing;
 use open_pod_mesh::RgbaImage;
-use open_pod_render::{Filtering, GpuTexture};
+use open_pod_render::{Filtering, GpuTexture, SpriteShader};
 use open_pod_video::{Clock, Decoded, Film, Rect, Reel, Stage};
 use raylib::prelude::*;
 
@@ -327,6 +327,7 @@ struct FilmScreen {
     picture: Texture2D,
     film: Rect,
     backdrops: Vec<GpuTexture>,
+    sprites: SpriteShader,
 }
 
 impl FilmScreen {
@@ -357,6 +358,7 @@ impl FilmScreen {
             picture,
             film: stage.film(width, height),
             backdrops,
+            sprites: SpriteShader::load(rl, thread),
         })
     }
 
@@ -367,7 +369,8 @@ impl FilmScreen {
     }
 
     /// The backdrops from the stage's corner, then the picture.
-    fn draw(&self, d: &mut impl RaylibDraw, screen: (f32, f32)) {
+    fn draw(&mut self, d: &mut (impl RaylibDraw + RaylibShaderModeExt), screen: (f32, f32)) {
+        let mut d = self.sprites.begin(d);
         let place = |texture: &Texture2D, rect: Rect| {
             let target = self.stage.on_screen(rect, screen);
             (

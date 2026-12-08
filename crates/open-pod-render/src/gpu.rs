@@ -354,8 +354,8 @@ pub enum CrossFadePass {
 /// it. Car vertices carry `+0x2000` (16-bit light, object type 2), which the face routine's
 /// repeating bands ignore but mode 6 does not: dark light adds a flat 64 instead of darkening,
 /// bright light 64 + 8 per row of 1/32. So a ghost is pale.
-const GHOST_FS: &str = r"#version 330
-in vec2 fragTexCoord;
+pub(crate) const GHOST_FS: &str = r"#version 330
+centroid in vec2 fragTexCoord;
 in vec4 fragColor;
 uniform sampler2D texture0;
 uniform vec4 colDiffuse;
