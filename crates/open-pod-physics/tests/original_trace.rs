@@ -320,9 +320,9 @@ fn camera_run_matches() {
         if row > 0 {
             car.tick(Input(u32::from(input)), &world, TICK_DT);
             match row - 1 {
-                800 | 2500 => camera.set_mode(CameraMode::Bonnet),
-                1600 => camera.set_mode(CameraMode::ChaseNear),
-                2400 | 2520 => camera.set_mode(CameraMode::ChaseFar),
+                800 | 2500 => camera.set_mode(CameraMode::Bonnet, None),
+                1600 => camera.set_mode(CameraMode::ChaseNear, None),
+                2400 | 2520 => camera.set_mode(CameraMode::ChaseFar, None),
                 _ => {}
             }
             camera.update(&car, &world, TICK_DT);
@@ -422,9 +422,9 @@ fn bonnet_view_hides_the_car_when_the_original_does() {
     for (tick, &input) in inputs.iter().enumerate() {
         car.tick(Input(u32::from(input)), &world, TICK_DT);
         match tick {
-            800 | 2500 => camera.set_mode(CameraMode::Bonnet),
-            1600 => camera.set_mode(CameraMode::ChaseNear),
-            2400 | 2520 => camera.set_mode(CameraMode::ChaseFar),
+            800 | 2500 => camera.set_mode(CameraMode::Bonnet, None),
+            1600 => camera.set_mode(CameraMode::ChaseNear, None),
+            2400 | 2520 => camera.set_mode(CameraMode::ChaseFar, None),
             _ => {}
         }
         camera.update(&car, &world, TICK_DT);

@@ -176,7 +176,7 @@ impl Camera {
             look_at: car.pos,
             saved: (Fixed::ZERO, Fixed::ZERO),
         };
-        camera.set_mode(CameraMode::ChaseFar);
+        camera.set_mode(CameraMode::ChaseFar, None);
         let [x, y, z] = car.rot;
         camera.pose.pos = car.pos
             + z.scale(camera.height + camera.height)
@@ -189,13 +189,18 @@ impl Camera {
         camera
     }
 
-    /// Changes the mode: the camera then glides over.
-    pub fn set_mode(&mut self, mode: CameraMode) {
+    /// Changes the mode: the camera then glides over. Its height is capped at the viewed car's
+    /// `ceiling`; without one, its height and distance are those a free restores.
+    pub fn set_mode(&mut self, mode: CameraMode, ceiling: Option<Fixed>) {
         self.previous = Some(self.mode);
         self.mode = mode;
         self.blending = false;
         if let Some(place) = chase_place(mode) {
             (self.distance, self.height) = place;
+        }
+        match ceiling {
+            Some(ceiling) => self.height = self.height.min(ceiling),
+            None => self.saved = (self.height, self.distance),
         }
     }
 
@@ -496,7 +501,7 @@ mod tests {
             look_at: FixedVec3::ZERO,
             saved: (Fixed::ZERO, Fixed::ZERO),
         };
-        camera.set_mode(ChaseFar);
+        camera.set_mode(ChaseFar, None);
         camera
     }
 
@@ -516,6 +521,28 @@ mod tests {
             (camera.distance, camera.height),
             (distance + step + step, Fixed::ONE)
         );
+    }
+
+    /// A free before any ceiling keeps the mode's height and distance: the mode set them as the
+    /// ones to restore. MINE frees the camera at its first beacons, before its ceiling.
+    #[test]
+    fn a_free_without_a_ceiling_keeps_the_mode() {
+        let mut camera = chase();
+        let set = (camera.height, camera.distance);
+        camera.apply(CameraEvent::Free);
+        assert_eq!((camera.height, camera.distance), set);
+    }
+
+    /// A mode set under a ceiling is capped at it and leaves what the free restores.
+    #[test]
+    fn a_mode_set_under_a_ceiling_is_capped() {
+        let mut camera = chase();
+        let kept = (camera.height, camera.distance);
+        camera.apply(CameraEvent::Ceiling(Fixed::ONE));
+        camera.set_mode(ChaseNear, Some(Fixed::ONE));
+        assert_eq!(camera.height, Fixed::ONE);
+        camera.apply(CameraEvent::Free);
+        assert_eq!((camera.height, camera.distance), kept);
     }
 
     /// Following a car under a ceiling keeps the height and distance and caps the height; one

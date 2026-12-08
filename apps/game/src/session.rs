@@ -1230,7 +1230,8 @@ impl Session {
             if mode == human.camera.mode {
                 continue;
             }
-            human.camera.set_mode(mode);
+            let ceiling = self.ceilings.get(human.watched).copied().flatten();
+            human.camera.set_mode(mode, ceiling);
             for _ in 0..SETTLE_STEPS {
                 human.camera.update(car, &self.world, SETTLE_DT);
             }
@@ -1267,9 +1268,10 @@ impl Session {
 
     /// A human's next camera in the cycle of `views`.
     pub(crate) fn next_camera(&mut self, human: usize, views: Views) {
-        let camera = &mut self.humans[human].camera;
-        let next: CameraMode = camera.mode.next(views);
-        camera.set_mode(next);
+        let player = &mut self.humans[human];
+        let ceiling = self.ceilings.get(player.watched).copied().flatten();
+        let next: CameraMode = player.camera.mode.next(views);
+        player.camera.set_mode(next, ceiling);
     }
 
     /// A human's car back on the track. The display does not blend across the jump.

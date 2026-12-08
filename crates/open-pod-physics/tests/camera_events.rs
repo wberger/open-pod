@@ -98,7 +98,7 @@ fn the_mirror_looks_back_from_the_bonnet() {
     let world =
         open_pod_physics::CollisionWorld::from_track(&track, open_pod_physics::Difficulty::Normal);
     let mut bonnet = Camera::behind(&car);
-    bonnet.set_mode(CameraMode::Bonnet);
+    bonnet.set_mode(CameraMode::Bonnet, None);
     for _ in 0..200 {
         bonnet.update(&car, &world, Fixed::from_raw(0x444));
     }
