@@ -99,6 +99,27 @@ impl Language {
         self as usize
     }
 
+    /// Its language in a locale, such as `fr-FR`, `de_AT.UTF-8` or `it`; `None` for others.
+    #[must_use]
+    pub fn from_locale(locale: &str) -> Option<Self> {
+        let code = locale.split(['-', '_', '.']).next()?;
+        Self::ALL
+            .into_iter()
+            .find(|language| language.code().eq_ignore_ascii_case(code))
+    }
+
+    /// Its ISO 639-1 code.
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::English => "en",
+            Self::French => "fr",
+            Self::German => "de",
+            Self::Spanish => "es",
+            Self::Italian => "it",
+        }
+    }
+
     /// Its folder under `Dicos`.
     #[must_use]
     pub const fn folder(self) -> &'static str {
@@ -737,6 +758,15 @@ impl Fnv {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_locale_names_its_language() {
+        assert_eq!(Language::from_locale("fr-FR"), Some(Language::French));
+        assert_eq!(Language::from_locale("de_AT.UTF-8"), Some(Language::German));
+        assert_eq!(Language::from_locale("IT"), Some(Language::Italian));
+        assert_eq!(Language::from_locale("ja-JP"), None);
+        assert_eq!(Language::from_locale("C"), None);
+    }
 
     fn network_data() -> crate::MemorySource {
         let mut source = crate::MemorySource::new();

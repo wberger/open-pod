@@ -46,7 +46,7 @@ pub(crate) struct Cli {
     pub(crate) difficulty: Option<Level>,
 
     /// Language of the texts, pictures and films; English counts in mph, the others in km/h
-    /// [default: settings.toml's, else en].
+    /// [default: settings.toml's, else the system's, else en, else the first installed].
     #[arg(long, value_enum)]
     pub(crate) language: Option<HudLanguage>,
 

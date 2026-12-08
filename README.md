@@ -262,7 +262,7 @@ or in the menus:
 | "POD data directory not found" | Choose the game's folder in the dialog, put the program beside `DATA`, or use `--data` / `OPEN_POD_DATA_DIR`. `DATA` must contain `BINARY/`. |
 | Linux: the AppImage does not start | Install FUSE 2 (`libfuse2`), or run `./open-pod-x86_64.AppImage --appimage-extract-and-run`. Older than glibc 2.35: not supported. |
 | No race music | `Track02.mp3` or `Track02.wav` must be in the folder holding `DATA`. Without it, the music volume is hidden in the options. |
-| Texts in English though another language is wanted | A GOG copy has only its own language's texts. Others fall back to English. |
+| Texts in another language than the system's | A GOG copy has only its own language's texts, the first release no English. Others fall back to English. |
 | A style missing in Graphics | Its files (`.BL3`/`.BV3` or `.BL4`/`.BV4`) are incomplete. |
 | Stutter, or frames shown unevenly | Keep V-Sync on with the FPS limit at none, or at a divisor of the monitor's rate (60 at 120 Hz). |
 | LAN: sessions do not show | Open UDP ports 1616 and 1617 (or your port and the next) in each machine's firewall, e.g. `sudo ufw allow 1616:1617/udp`. All machines need the same port. |

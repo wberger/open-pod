@@ -972,6 +972,15 @@ fn menu_sounds<S: AssetSource>(data: &GameData<S>, speakers: &Speakers) -> Optio
     }
 }
 
+/// The language when none is set: the system's, else English; `installed_language` then picks
+/// English or the first installed if the data lacks it.
+fn system_language() -> Language {
+    sys_locale::get_locale()
+        .as_deref()
+        .and_then(Language::from_locale)
+        .unwrap_or_default()
+}
+
 /// The language asked for if its texts are installed, else the installed one (GOG's German
 /// edition has only `Dicos/German`).
 fn installed_language<S: AssetSource>(data: &GameData<S>, asked: Language) -> Language {
@@ -1027,11 +1036,11 @@ pub(crate) fn settings<S: AssetSource>(
         || {
             text.as_deref()
                 .and_then(|text| {
-                    defaults(Language::default(), Default::default())
+                    defaults(system_language(), Default::default())
                         .with_toml(text)
                         .ok()
                 })
-                .map_or_else(Language::default, |settings| settings.language)
+                .map_or_else(system_language, |settings| settings.language)
         },
         Language::from,
     );
