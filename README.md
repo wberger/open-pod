@@ -7,7 +7,8 @@ physics and AI, split screen and network races.
 open-pod is not affiliated with or endorsed by the rights holder of POD. It contains none of the
 original game's code or data: it needs a copy of the game to play.
 [GOG](https://www.gog.com/game/pod_gold) and the
-[Ubisoft Store](https://www.ubisoft.com/games/pod-gold-edition) sell it.
+[Ubisoft Store](https://www.ubisoft.com/games/pod-gold-edition) sell it. The first release,
+with 16 tracks, works too.
 
 Disclaimer: open-pod was built with AI assistance.
 

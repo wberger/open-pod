@@ -6,17 +6,18 @@
 //!   0x000 char[64] name
 //!   0x044 i16 id, i16 init function
 //!   0x048 int32 previous, background, option count
-//!   0x374 option[count]       0xFC bytes each
+//!   0x054 runtime option pointers
+//!   0x374 option[count]       0xFC bytes each; 0x1BC in the first release
 //! ```
 
 use open_pod_pbdf::{Reader, c_string};
 
 use crate::{FormatError, Result};
 
-/// The menu header, runtime part included.
-const MENU_HEADER: usize = 0x374;
 /// Where the option count ends; the runtime bytes follow.
 const MENU_FIELDS: usize = 0x54;
+/// The option count.
+const COUNT_FIELD: usize = MENU_FIELDS - 4;
 /// One option.
 const OPTION_SIZE: usize = 0xFC;
 /// The label's characters.
@@ -224,6 +225,50 @@ pub struct PolyValue {
     pub function: u16,
 }
 
+/// The releases' menu headers differ in their runtime part: room for the most options a menu has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Release {
+    /// The first release: 16 tracks.
+    First,
+    /// The Gold edition: 32 tracks.
+    Gold,
+}
+
+impl Release {
+    const ALL: [Self; 2] = [Self::Gold, Self::First];
+
+    /// The menu header, runtime part included.
+    const fn header(self) -> usize {
+        match self {
+            Self::First => 0x1BC,
+            Self::Gold => 0x374,
+        }
+    }
+
+    /// The release whose header size walks the menus exactly to `end`: the file does not say.
+    fn of(bytes: &[u8], start: usize, end: usize) -> Result<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|release| walks_to(bytes, start, end, release.header()))
+            .ok_or_else(|| FormatError::invalid("menu layout", end - start))
+    }
+}
+
+/// Whether menus of `header` bytes, each followed by its options, end exactly at `end`.
+fn walks_to(bytes: &[u8], mut at: usize, end: usize, header: usize) -> bool {
+    while at < end {
+        let Some(count) = bytes
+            .get(at + COUNT_FIELD..at + MENU_FIELDS)
+            .map(|word| i32::from_le_bytes(word.try_into().expect("4 bytes")))
+            .and_then(|count| usize::try_from(count).ok())
+        else {
+            return false;
+        };
+        at += header + count * OPTION_SIZE;
+    }
+    at == end
+}
+
 /// Parses the file.
 pub fn parse(bytes: &[u8]) -> Result<MenuFile> {
     let mut r = Reader::new(bytes);
@@ -231,10 +276,11 @@ pub fn parse(bytes: &[u8]) -> Result<MenuFile> {
     let exit_menu = r.i32()?;
     let size = usize::try_from(r.i32()?).map_err(|_| FormatError::invalid("menu size", -1))?;
     let end = r.position() + size;
+    let header = Release::of(bytes, r.position(), end)?.header();
 
     let mut menus = Vec::new();
     while r.position() < end {
-        menus.push(menu(&mut r)?);
+        menus.push(menu(&mut r, header)?);
     }
     Ok(MenuFile {
         pause_menu,
@@ -243,7 +289,7 @@ pub fn parse(bytes: &[u8]) -> Result<MenuFile> {
     })
 }
 
-fn menu(r: &mut Reader<'_>) -> Result<Menu> {
+fn menu(r: &mut Reader<'_>, header: usize) -> Result<Menu> {
     let start = r.position();
     let name = r.fixed_string(0x40)?;
     r.skip(4)?;
@@ -252,8 +298,8 @@ fn menu(r: &mut Reader<'_>) -> Result<Menu> {
     let previous = r.i32()?;
     let background = r.i32()?;
     let count = r.count(OPTION_SIZE)?;
-    r.skip(MENU_HEADER - MENU_FIELDS)?;
-    debug_assert_eq!(r.position(), start + MENU_HEADER);
+    r.skip(header - MENU_FIELDS)?;
+    debug_assert_eq!(r.position(), start + header);
 
     let options = (0..count).map(|_| option(r)).collect::<Result<_>>()?;
     Ok(Menu {
@@ -381,12 +427,13 @@ mod tests {
         }
     }
 
-    fn file() -> Vec<u8> {
+    /// A file of one menu, its header `header` bytes long.
+    fn file(header: usize) -> Vec<u8> {
         let mut menu = Writer::new();
         let mut name = b"Menu racine".to_vec();
         name.resize(0x40, 0);
         menu.bytes(&name).i32(0).u16(0).u16(43).i32(0).i32(6).i32(2);
-        menu.bytes(&vec![0; MENU_HEADER - MENU_FIELDS]);
+        menu.bytes(&vec![0; header - MENU_FIELDS]);
         option(&mut menu, 11, &[281, 42, 0, 16]);
         let mut poly = vec![2, 49, 0, 1];
         poly.resize(2 + POLY_VALUES, 0);
@@ -403,7 +450,7 @@ mod tests {
 
     #[test]
     fn reads_menus_and_options() {
-        let file = parse(&file()).unwrap();
+        let file = parse(&file(0x374)).unwrap();
         assert_eq!((file.pause_menu, file.exit_menu), (32, 1));
         let menu = file.menu(0).unwrap();
         assert_eq!(
@@ -436,5 +483,11 @@ mod tests {
             }
         );
         assert_eq!(poly.default_image, -1);
+    }
+
+    /// The first release, without the Gold edition's tracks: a shorter menu header.
+    #[test]
+    fn reads_the_first_release() {
+        assert_eq!(parse(&file(0x1BC)).unwrap(), parse(&file(0x374)).unwrap());
     }
 }
