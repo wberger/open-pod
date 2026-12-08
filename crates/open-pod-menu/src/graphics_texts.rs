@@ -101,18 +101,18 @@ const GERMAN: Words = Words {
     unlimited: "Unbegrenzt",
     styles: ["Software", "3dfx", "Optimiert"],
     style_captions: [
-        ["Pixelig, einfacher Linseneffekt", "Software-Renderer-Optik"],
+        ["Pixelig, einfacher Linseneffekt", "Softwarerenderer Optik"],
         [
             "Glatt, texturierter Linseneffekt",
-            "3dfx-Daten, weniger Details",
+            "3dfx Daten, weniger Details",
         ],
         [
             "Glatt, texturierter Linseneffekt",
-            "Software-Details, 3dfx-Modelle",
+            "Software Details, 3dfx Modelle",
         ],
     ],
     splits: ["Horizontal", "Vertikal"],
-    cars: ["Bilder", "3D-Modelle"],
+    cars: ["Bilder", "3D Modelle"],
 };
 
 const SPANISH: Words = Words {

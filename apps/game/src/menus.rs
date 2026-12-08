@@ -523,8 +523,7 @@ impl Menus {
             self.gpu.set_screen(rl, thread, frame.menu, &pictures)?;
         }
         let style = self.front_end.settings().graphics.style;
-        let track = crate::menu_views::PREVIEW_TRACK;
-        self.views.prepare(rl, thread, data, &views, track, style);
+        self.views.prepare(rl, thread, data, &views, style);
         self.stats.mark(Scene::Menu, Phase::Update);
         let mut d = rl.begin_drawing(thread);
         d.clear_background(Color::BLACK);

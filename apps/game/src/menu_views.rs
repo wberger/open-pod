@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The 3-D views the menus ask for (`open_pod_menu::ModelView`): the look screen's style preview, a
-//! track seen from behind its grid in the style chosen; the car choice's model, turning, a new car
-//! cross-faded in. Each is loaded once and kept while it is asked for.
+//! The 3-D views the menus ask for (`open_pod_menu::ModelView`): the look screen's style preview,
+//! shots of tracks in the style chosen, one after the other; the car choice's model, turning, a
+//! new car cross-faded in. Each is loaded once and kept while it is asked for.
 
 use std::time::Instant;
 
@@ -10,18 +10,58 @@ use open_pod_data::{AssetSource, GameData};
 use open_pod_menu::{CarFinish, ModelKind, ModelView, Style};
 use open_pod_mesh::TextureAtlas;
 use open_pod_mesh::chrome::ChromeMap;
+use open_pod_mesh::light::RenderProfile;
 use open_pod_mesh::{SceneOptions, TrackMarkers, TrackScene, VehicleScene};
 use open_pod_render::{
-    CarLook, CrossFadePass, GpuScene, GpuSky, GpuTrack, OrbitCamera, Viewport, menu_viewport,
+    CarLook, CrossFadePass, FlareView, GpuScene, GpuSky, GpuTrack, LensFlare, Occluders,
+    OrbitCamera, Viewport, menu_viewport,
 };
 use raylib::prelude::*;
 
 use crate::cross_fade::CrossFade;
 use crate::look;
 
-/// The preview's track: its sky, hazy panorama and decor differ most between the styles.
-pub(crate) const PREVIEW_TRACK: &str = "POMPEII";
-/// The preview's camera: behind the first grid slot and above it, looking past it.
+/// A shot of the preview: a track, and where it is seen from.
+struct Shot {
+    track: &'static str,
+    view: ShotView,
+}
+
+/// Where a shot's camera stands, in renderer space.
+enum ShotView {
+    /// Behind the first grid slot and above it, looking past it.
+    BehindGrid,
+    /// Here, looking there.
+    From { eye: glam::Vec3, target: glam::Vec3 },
+}
+
+/// The preview's shots, each showing what differs most between the styles:
+/// * POMPEII: the sky, which the 3dfx build cuts off hard, and its hazy panorama;
+/// * DOWNTOWN: the skyline down a street, painted in BL3's panorama, blue sky in BL4's;
+/// * VEITLAND: the lens flare, facing the sun over the red rocks.
+const SHOTS: [Shot; 3] = [
+    Shot {
+        track: "POMPEII",
+        view: ShotView::BehindGrid,
+    },
+    Shot {
+        track: "DOWNTOWN",
+        view: ShotView::From {
+            eye: glam::Vec3::new(-130.0, 30.0, -100.0),
+            target: glam::Vec3::new(-400.0, 45.0, -30.0),
+        },
+    },
+    Shot {
+        track: "VEITLAND",
+        view: ShotView::From {
+            eye: glam::Vec3::new(60.0, 62.0, 30.0),
+            target: glam::Vec3::new(148.0, 80.0, -4.0),
+        },
+    },
+];
+/// How long each shot shows.
+const SHOT_SECONDS: f32 = 6.0;
+/// The grid shot's camera: behind the first grid slot and above it, looking past it.
 const BEHIND: f32 = 25.0;
 const ABOVE: f32 = 14.0;
 const AHEAD: f32 = 60.0;
@@ -30,15 +70,23 @@ const TARGET_ABOVE: f32 = 14.0;
 const TURN_SECONDS: f32 = 5.0;
 const TURN: f32 = std::f32::consts::TAU / TURN_SECONDS;
 
-/// A track drawn in a style.
+/// A shot drawn in a style.
 struct StylePreview {
-    style: Style,
-    track: String,
+    /// The track's scene, which hides the sun from the flare.
+    scene: TrackScene,
     gpu: GpuTrack,
     sky: GpuSky,
+    profile: RenderProfile,
     eye: glam::Vec3,
     target: glam::Vec3,
     fov: f32,
+}
+
+/// The preview's shots loaded, in one style.
+struct Previews {
+    style: Style,
+    /// By shot; loaded when first shown.
+    shots: Vec<Option<StylePreview>>,
 }
 
 /// A car's model.
@@ -54,7 +102,7 @@ struct CarModel {
 
 /// The views loaded.
 pub(crate) struct MenuViews {
-    preview: Option<StylePreview>,
+    previews: Option<Previews>,
     car: CrossFade<CarModel>,
     started: Instant,
     /// The last frame drawn, or the end of a car's load, which stalls a frame: the fade
@@ -65,14 +113,14 @@ pub(crate) struct MenuViews {
 impl MenuViews {
     pub(crate) fn new() -> Self {
         Self {
-            preview: None,
+            previews: None,
             car: CrossFade::new(),
             started: Instant::now(),
             last_frame: Instant::now(),
         }
     }
 
-    /// Loads what `views` ask for and is not loaded: the preview on `track`, the cars in
+    /// Loads what `views` ask for and is not loaded: the preview's current shot, the cars in
     /// `style`. A view that fails to load is left out, logged.
     pub(crate) fn prepare<S: AssetSource>(
         &mut self,
@@ -80,17 +128,21 @@ impl MenuViews {
         thread: &RaylibThread,
         data: &GameData<S>,
         views: &[ModelView],
-        track: &str,
         style: Style,
     ) {
+        let shot = self.shot();
         for view in views {
             let loaded = match &view.kind {
                 ModelKind::StylePreview(wanted) => {
-                    let current = self.preview.as_ref().map(|p| (p.style, p.track.as_str()));
-                    if current == Some((*wanted, track)) {
+                    let previews = self.previews.get_or_insert_with(|| Previews::new(*wanted));
+                    if previews.style != *wanted {
+                        *previews = Previews::new(*wanted);
+                    }
+                    if previews.shots[shot].is_some() {
                         continue;
                     }
-                    preview(rl, thread, data, *wanted, track).map(|p| self.preview = Some(p))
+                    preview(rl, thread, data, *wanted, &SHOTS[shot])
+                        .map(|p| previews.shots[shot] = Some(p))
                 }
                 ModelKind::Car(file, finish) => {
                     let newest = self.car.newest();
@@ -118,6 +170,12 @@ impl MenuViews {
         }
     }
 
+    /// The preview's shot shown now: each in turn, for [`SHOT_SECONDS`].
+    fn shot(&self) -> usize {
+        let turn = (self.started.elapsed().as_secs_f32() / SHOT_SECONDS) as usize;
+        turn % SHOTS.len()
+    }
+
     /// Draws the views over the menu, on a screen of `screen` pixels.
     pub(crate) fn draw(
         &mut self,
@@ -130,7 +188,9 @@ impl MenuViews {
             let viewport = menu_viewport(screen, &view.frame);
             match &view.kind {
                 ModelKind::StylePreview(_) => {
-                    if let Some(preview) = &mut self.preview {
+                    let shot = self.shot();
+                    let shown = (self.previews.as_mut()).and_then(|p| p.shots[shot].as_mut());
+                    if let Some(preview) = shown {
                         draw_preview(d, preview, viewport, screen, seconds);
                     }
                 }
@@ -157,14 +217,24 @@ impl MenuViews {
     }
 }
 
-/// The track in `style`, seen from behind its first grid slot.
+impl Previews {
+    fn new(style: Style) -> Self {
+        Self {
+            style,
+            shots: SHOTS.iter().map(|_| None).collect(),
+        }
+    }
+}
+
+/// `shot` in `style`.
 fn preview<S: AssetSource>(
     rl: &mut RaylibHandle,
     thread: &RaylibThread,
     data: &GameData<S>,
     style: Style,
-    name: &str,
+    shot: &Shot,
 ) -> Result<StylePreview> {
+    let name = shot.track;
     let entry = data
         .tracks(look::variant(style))?
         .into_iter()
@@ -176,20 +246,30 @@ fn preview<S: AssetSource>(
     let mut gpu = GpuTrack::upload(rl, thread, &scene, profile)?;
     gpu.set_view(open_pod_render::TrackView::Game);
     let sky = GpuSky::upload(rl, thread, &scene.sky, profile, look::sky_style(style))?;
-    let start = TrackMarkers::new(&track, &track.forward, 0)
-        .start
-        .ok_or_else(|| anyhow::anyhow!("track {name} has no grid"))?;
+    let (eye, target) = match shot.view {
+        ShotView::BehindGrid => {
+            let start = TrackMarkers::new(&track, &track.forward, 0)
+                .start
+                .ok_or_else(|| anyhow::anyhow!("track {name} has no grid"))?;
+            (
+                start.position - start.forward * BEHIND + glam::Vec3::Y * ABOVE,
+                start.position + start.forward * AHEAD + glam::Vec3::Y * TARGET_ABOVE,
+            )
+        }
+        ShotView::From { eye, target } => (eye, target),
+    };
     Ok(StylePreview {
-        style,
-        track: name.to_owned(),
+        scene,
         gpu,
         sky,
-        eye: start.position - start.forward * BEHIND + glam::Vec3::Y * ABOVE,
-        target: start.position + start.forward * AHEAD + glam::Vec3::Y * TARGET_ABOVE,
+        profile,
+        eye,
+        target,
         fov: open_pod_render::game_fov_degrees(profile),
     })
 }
 
+/// A shot: the sky, the track, then the lens flare over them, as a race draws them.
 fn draw_preview(
     d: &mut RaylibDrawHandle<'_>,
     preview: &mut StylePreview,
@@ -204,6 +284,13 @@ fn draw_preview(
         Vector3::new(0.0, 1.0, 0.0),
         viewport.fov_degrees(preview.fov, screen.1),
     );
+    let flare_view = FlareView {
+        camera,
+        size: viewport.size(),
+        forward: (preview.target - preview.eye).normalize_or_zero(),
+    };
+    let (scene, sky, profile) = (&preview.scene, &preview.sky, preview.profile);
+    let flare = LensFlare::find(d, flare_view, scene, sky, profile, Occluders::Track);
     {
         let mut d3 = d.begin_mode3D(camera);
         viewport.project(&camera, screen.1);
@@ -213,6 +300,12 @@ fn draw_preview(
             .draw(&mut d3, |_| true, |_| true, open_pod_render::Fill::Solid);
     }
     Viewport::restore(screen);
+    if let Some(flare) = flare {
+        let at = viewport;
+        let mut clipped = d.begin_scissor_mode(at.x, at.y, at.width, at.height);
+        let mut d2 = clipped.begin_mode2D(at.camera_2d());
+        flare.draw(&mut d2, &mut preview.sky);
+    }
 }
 
 /// Draws `car` turned by `yaw`: solid, or as one side of the cross-fade.
