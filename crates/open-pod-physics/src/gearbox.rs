@@ -186,7 +186,15 @@ impl Car {
     /// automatic gearbox's shift speed, while easing off brakes hard on the engine. In gear an
     /// analog pedal ramps it as keys do and its amount scales the torque ([`Car::engine_torque`]);
     /// in neutral, eased off, the revs fall as with a key released.
+    ///
+    /// The sounds follow the pedal as on keys, analog or not.
     pub(crate) fn throttle(&mut self, input: Input, pedal: Axis, dt: Fixed) {
+        if input.has(Input::ACCELERATE) {
+            self.sound_throttle_pressed();
+        } else if self.rpm_cmd > Fixed::ZERO {
+            self.sound_throttle_released();
+        }
+
         if self.gear == 0
             && input.has(Input::ACCELERATE)
             && let Axis::Analog(amount) = pedal
@@ -217,6 +225,7 @@ impl Car {
     pub(crate) fn engine_torque(&mut self, input: Input, pedal: Axis, driver: Driver) -> Fixed {
         if self.gear == 0 {
             self.rpm = self.rpm_cmd;
+            self.end_deceleration();
             return Fixed::ZERO;
         }
         let accelerate = input.has(Input::ACCELERATE);
@@ -234,6 +243,9 @@ impl Car {
         self.rpm = unclamped
             .max(Fixed::ZERO)
             .min(self.max_rpm - Fixed::from_raw(1));
+        if unclamped <= Fixed::ZERO {
+            self.end_deceleration();
+        }
 
         let floor = Fixed::from_raw(self.max_rpm.raw() / 4 * CURVE_FLOOR_NUMERATOR);
         let lookup = if (accelerate && self.gear != 1 && self.gear != REVERSE) || self.rpm > floor {

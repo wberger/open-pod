@@ -12,8 +12,8 @@ const HIT_THRESHOLD: Fixed = Fixed::from_raw(0x1_0000);
 const SQUEAL_DELAY_LIMIT: u8 = 2;
 const SQUEAL_DELAY_STEP: u8 = 2;
 
-/// A sound a tick fires, by its slot in the car's `.vfx` block. The other slots do nothing: no car
-/// has gear sounds, and the throttle's events are not in the bank.
+/// A sound a tick fires, by its slot in the car's `.vfx` block. The gear slots do nothing: no car
+/// has gear sounds. The throttle's events are only in the first release's bank.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum CarSoundEvent {
@@ -31,6 +31,23 @@ pub enum CarSoundEvent {
     SkidRoof,
     /// It stops.
     SkidRoofStop,
+    /// The throttle is pressed.
+    Accelerate,
+    /// Its sound stops.
+    AccelerateStop,
+    /// The throttle is released.
+    Decelerate,
+    /// Its sound stops.
+    DecelerateStop,
+}
+
+/// Which of the throttle's sounds was started last (`+0x4F9`, bits 2 and 4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ThrottleSound {
+    #[default]
+    None,
+    Accelerate,
+    Decelerate,
 }
 
 /// Which sounds run (`+0x4F9`), and the delay of the brake squeal (`+0x4F8`).
@@ -46,6 +63,7 @@ pub(crate) struct SoundState {
     hit: bool,
     /// Likewise a car's (`0x20`).
     pub(crate) car_hit: bool,
+    throttle: ThrottleSound,
 }
 
 impl Car {
@@ -66,6 +84,36 @@ impl Car {
             self.update_squeal();
         }
         self.update_landing();
+    }
+
+    /// The throttle pressed: its sound takes over from the release's.
+    pub(crate) fn sound_throttle_pressed(&mut self) {
+        if self.sound_state.throttle == ThrottleSound::Accelerate {
+            return;
+        }
+        self.end_deceleration();
+        self.sound_state.throttle = ThrottleSound::Accelerate;
+        self.sound_events.push(CarSoundEvent::Accelerate);
+    }
+
+    /// The throttle released while the engine is still commanded to turn.
+    pub(crate) fn sound_throttle_released(&mut self) {
+        if self.sound_state.throttle == ThrottleSound::Decelerate {
+            return;
+        }
+        if self.sound_state.throttle == ThrottleSound::Accelerate {
+            self.sound_events.push(CarSoundEvent::AccelerateStop);
+        }
+        self.sound_state.throttle = ThrottleSound::Decelerate;
+        self.sound_events.push(CarSoundEvent::Decelerate);
+    }
+
+    /// Ends the release's sound: the throttle pressed, the gearbox in neutral, the engine at 0.
+    pub(crate) fn end_deceleration(&mut self) {
+        if self.sound_state.throttle == ThrottleSound::Decelerate {
+            self.sound_state.throttle = ThrottleSound::None;
+            self.sound_events.push(CarSoundEvent::DecelerateStop);
+        }
     }
 
     fn update_squeal(&mut self) {

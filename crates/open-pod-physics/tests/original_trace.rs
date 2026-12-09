@@ -603,9 +603,12 @@ fn smoke_on_the_tour_matches() {
     replay_smoke(&open_pod_data::recorded!("smoke_tour.bin"));
 }
 
+/// The car sounds a recording tells apart.
+const SOUND_EVENTS: usize = 11;
+
 /// Compares the sounds each tick fires. Returns how often each one fired, or `None` without
 /// game data.
-fn replay_sounds(trace: &[u8]) -> Option<[u32; 7]> {
+fn replay_sounds(trace: &[u8]) -> Option<[u32; SOUND_EVENTS]> {
     let (mut car, world) = start()?;
     let dword = |at: usize| i32::from_le_bytes(trace[at..at + 4].try_into().expect("word"));
     let row_count = dword(0) as usize;
@@ -622,7 +625,7 @@ fn replay_sounds(trace: &[u8]) -> Option<[u32; 7]> {
         })
         .collect();
 
-    let mut fired = [0; 7];
+    let mut fired = [0; SOUND_EVENTS];
     for (tick, (&input, row)) in inputs.iter().zip(&rows).enumerate() {
         if input & PLACE_FLAG != 0 {
             let vector = |at: usize| FixedVec3::from_raw(dword(at), dword(at + 4), dword(at + 8));
@@ -641,7 +644,7 @@ fn replay_sounds(trace: &[u8]) -> Option<[u32; 7]> {
     Some(fired)
 }
 
-/// Random inputs: brakes, walls.
+/// Random inputs: brakes, walls, the throttle pressed and released.
 #[test]
 fn sounds_in_random_driving_match() {
     let Some(fired) = replay_sounds(&open_pod_data::recorded!("sound_random.bin")) else {
@@ -649,6 +652,8 @@ fn sounds_in_random_driving_match() {
     };
     assert!(fired[CarSoundEvent::Brake as usize] > 0, "{fired:?}");
     assert!(fired[CarSoundEvent::Shock as usize] > 0, "{fired:?}");
+    assert!(fired[CarSoundEvent::Accelerate as usize] > 0, "{fired:?}");
+    assert!(fired[CarSoundEvent::Decelerate as usize] > 0, "{fired:?}");
 }
 
 /// The line driver: jumps and their landings.

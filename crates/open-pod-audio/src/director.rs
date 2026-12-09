@@ -13,6 +13,8 @@ use crate::spatial::{doppler, gain_of, pan_of, rear_of, stereo_gains};
 const PLAY: i32 = 0;
 const STOP: i32 = 2;
 const ENGINE: i32 = 4;
+/// As [`PLAY`], at the rate `a · rpm + b`: the throttle's sounds, only in the first release.
+const PLAY_PITCHED: i32 = 9;
 const EFFECT: i32 = 12;
 /// A resource that is a sequence: FIX.MEG's only one plays the CD's track 2.
 const SEQUENCE: u16 = 4;
@@ -228,13 +230,19 @@ impl Director {
         };
         let (kind, parameter) = (found.kind, found.params[0]);
         let (stoppable, spatial, dynamic) = (found.stoppable, found.spatial, found.dynamic);
+        let rate = if kind == PLAY_PITCHED {
+            let [_, a, b] = found.params.map(|raw| Fixed::from_raw(raw).to_f32());
+            a * source.rpm + b
+        } else {
+            1.0
+        };
 
         match kind {
             PLAY if bank.sequences.contains(&(parameter as u16)) => {
                 self.music = Some(Music::Play);
                 self.music_from = Some((from, event));
             }
-            PLAY => {
+            PLAY | PLAY_PITCHED => {
                 let Some(sample) = bank.samples.get(&(parameter as u16)).cloned() else {
                     return;
                 };
@@ -246,13 +254,13 @@ impl Director {
                 }
                 let id = self.new_voice();
                 let params = if spatial && !from.placeless() {
-                    voice_params(&sample, source, listeners, 1.0, 1.0)
+                    voice_params(&sample, source, listeners, 1.0, rate)
                 } else {
                     let (left, right) = stereo_gains(MAX_EVENT_VOLUME * sample.volume, PAN_MIDDLE);
                     VoiceParams {
                         left,
                         right,
-                        rate: 1.0,
+                        rate,
                         rear: 0.0,
                     }
                 };
@@ -279,11 +287,25 @@ impl Director {
                     self.stop_music();
                 }
                 if let Some(tracked) = self.tracked.remove(&(from, target)) {
-                    self.commands.push(Command::Stop(tracked.id));
+                    self.stop_voice(tracked.id);
                 }
             }
             EFFECT => self.commands.push(Command::Effect(parameter as u8)),
             _ => {}
+        }
+    }
+
+    /// Stops a voice; one the mixer has not been given yet never starts.
+    fn stop_voice(&mut self, voice: VoiceId) {
+        let waiting = self
+            .commands
+            .iter()
+            .position(|command| matches!(command, Command::Start { id, .. } if *id == voice));
+        match waiting {
+            Some(at) => {
+                self.commands.remove(at);
+            }
+            None => self.commands.push(Command::Stop(voice)),
         }
     }
 
@@ -452,6 +474,7 @@ mod tests {
     const SEQUENCE_ID: u16 = 11;
     const MUSIC_EVENT: u16 = 20;
     const STOP_MUSIC_EVENT: u16 = 27;
+    const PITCHED_EVENT: u16 = 22;
 
     fn event(id: u16, kind: i32, params: [i32; 3]) -> Event {
         Event {
@@ -529,6 +552,12 @@ mod tests {
                 event(EFFECT_EVENT, EFFECT, [2, 0, 0]),
                 event(MUSIC_EVENT, PLAY, [i32::from(SEQUENCE_ID), 0, 0]),
                 event(STOP_MUSIC_EVENT, STOP, [i32::from(MUSIC_EVENT), 0, 0]),
+                // a = 0.5, b = 0.25.
+                event(
+                    PITCHED_EVENT,
+                    PLAY_PITCHED,
+                    [i32::from(SAMPLE_ID), 0x8000, 0x4000],
+                ),
             ],
             samples: vec![1, 2, 3, 4],
         }
@@ -626,7 +655,46 @@ mod tests {
         assert!(commands(&mut d).is_empty());
     }
 
-    /// FIX.MEG has no events 21 and 22, which all cars name for their throttle: the game ignores them.
+    /// The first release's throttle sounds: the rate is `a · rpm + b` as they start.
+    #[test]
+    fn a_pitched_event_starts_at_the_engine_s_rate() {
+        let mut d = director();
+        let source = Source {
+            rpm: 3.0,
+            ..Source::default()
+        };
+        d.play(
+            PITCHED_EVENT,
+            SourceId::Car(0),
+            source,
+            &[Listener::default()],
+        );
+
+        let list = commands(&mut d);
+        assert!(
+            matches!(list[..], [Command::Start { params, .. }] if (params.rate - 1.75).abs() < f32::EPSILON),
+            "{list:?}"
+        );
+    }
+
+    /// In neutral the game starts the release's sound and stops it in the same tick, for as long
+    /// as the revs fall: none of it is heard.
+    #[test]
+    fn a_sound_stopped_in_the_tick_it_starts_is_not_heard() {
+        let mut d = director();
+        for event in [PLAY_EVENT, STOP_EVENT] {
+            d.play(
+                event,
+                SourceId::Car(0),
+                Source::default(),
+                &[Listener::default()],
+            );
+        }
+        assert!(commands(&mut d).is_empty());
+    }
+
+    /// Gold's FIX.MEG has no events 21 and 22, which all cars name for their throttle: the game
+    /// ignores them.
     #[test]
     fn an_event_missing_from_the_bank_does_nothing() {
         let mut d = director();

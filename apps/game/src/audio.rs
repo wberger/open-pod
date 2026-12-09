@@ -157,6 +157,10 @@ impl RaceAudio {
                     CarSoundEvent::Crash => CarSound::Crash,
                     CarSoundEvent::SkidRoof => CarSound::SkidRoof,
                     CarSoundEvent::SkidRoofStop => CarSound::SkidRoofStop,
+                    CarSoundEvent::Accelerate => CarSound::Accelerate,
+                    CarSoundEvent::AccelerateStop => CarSound::AccelerateStop,
+                    CarSoundEvent::Decelerate => CarSound::Decelerate,
+                    CarSoundEvent::DecelerateStop => CarSound::DecelerateStop,
                 };
                 sounds.get(slot).0
             })
