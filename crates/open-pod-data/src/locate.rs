@@ -10,6 +10,10 @@ const DATA_DIR_NAME: &str = "DATA";
 /// The folder a data directory holds the game's files in.
 const BINARY_DIR: &str = "BINARY";
 
+/// A macOS app: its program's folder in the bundle, and the bundle's extension.
+const APP_PROGRAM_DIR: &str = "Contents/MacOS";
+const APP_EXTENSION: &str = "app";
+
 /// Set by an `AppImage`'s runtime: the `AppImage` file's path, its program running from a mount.
 const APPIMAGE_ENV: &str = "APPIMAGE";
 
@@ -46,9 +50,15 @@ pub fn locate_data_dir(explicit: Option<&Path>) -> Option<PathBuf> {
     data_dir_in(&env::current_dir().ok()?)
 }
 
-/// The program's folder: an `AppImage`'s file's, else the program file's.
+/// The program's folder: an `AppImage`'s file's, a macOS app's
+/// (`open-pod.app/Contents/MacOS/open-pod`), else the program file's.
 fn program_dir_of(appimage: Option<PathBuf>, program: Option<PathBuf>) -> Option<PathBuf> {
-    appimage.or(program)?.parent().map(Path::to_path_buf)
+    let program = appimage.or(program)?;
+    let folder = program.parent()?;
+    let app = folder.ancestors().nth(2).filter(|app| {
+        folder.ends_with(APP_PROGRAM_DIR) && app.extension() == Some(APP_EXTENSION.as_ref())
+    });
+    Some(app.and_then(Path::parent).unwrap_or(folder).to_path_buf())
 }
 
 /// The game's `DATA` in `folder`, in any case.
@@ -158,6 +168,16 @@ mod tests {
             Some(PathBuf::from("/tmp/.mount_pod/usr/bin"))
         );
         assert_eq!(program_dir_of(None, None), None);
+    }
+
+    /// A macOS app's folder is the one holding the app, not its program's inside it.
+    #[test]
+    fn a_macos_app_sits_where_its_bundle_is() {
+        let program = PathBuf::from("/games/POD/open-pod.app/Contents/MacOS/open-pod");
+        assert_eq!(
+            program_dir_of(None, Some(program)),
+            Some(PathBuf::from("/games/POD"))
+        );
     }
 
     /// The player may choose the game's folder or `DATA` itself.

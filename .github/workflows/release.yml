@@ -1,6 +1,7 @@
 # A push to main releases the workspace version: CI, then the Linux and Windows packages built
-# in their containers (packaging/container.sh), tagged v<version>, with the version's section of
-# CHANGELOG.md as notes. A version already released, or without notes, fails: bump `version` in
+# in their containers (packaging/container.sh), with the macOS zip CI's macOS job built
+# (packaging/macos/build.sh), tagged v<version>, with the version's section of CHANGELOG.md as
+# notes. A version already released, or without notes, fails: bump `version` in
 # Cargo.toml and write its notes before merging to main.
 name: Release
 

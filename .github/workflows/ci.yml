@@ -3,6 +3,8 @@
 #   linux          fmt, clippy, tests (FFmpeg built from source, cached)
 #   windows-build  the tests cross-built with MinGW, as the release package is
 #   windows        those tests run on Windows
+#   macos          clippy, tests on Apple Silicon (FFmpeg built from source, cached), then the
+#                  release package, for the release workflow to take
 #   deny           licences, advisories, sources
 name: CI
 
@@ -17,6 +19,8 @@ env:
   RUST_VERSION: 1.99.1
   # Outside target/: rust-cache prunes target/ before actions/cache saves FFmpeg.
   FFMPEG_OUT: ci-ffmpeg
+  # The macOS package's: its own FFmpeg (libraries named @rpath/…) and cargo target.
+  PACKAGE_OUT: ci-package
 
 jobs:
   linux:
@@ -126,6 +130,49 @@ jobs:
             ./"$test"
             echo "::endgroup::"
           done
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: clippy
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.FFMPEG_OUT }}
+          key: ffmpeg-macos-arm64-${{ hashFiles('packaging/ffmpeg.sh') }}
+
+      # The dylibs' install names are absolute paths into FFMPEG_OUT: no library path needed.
+      - name: FFmpeg
+        run: |
+          . packaging/ffmpeg.sh
+          build_ffmpeg "$PWD/$FFMPEG_OUT"
+          echo "FFMPEG_DIR=$PWD/$FFMPEG_OUT/ffmpeg" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.PACKAGE_OUT }}/ffmpeg*
+          key: ffmpeg-macos-package-${{ hashFiles('packaging/ffmpeg.sh') }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-directories: ${{ env.PACKAGE_OUT }}/cargo
+
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+      - name: Package
+        run: OPEN_POD_PACKAGE_OUT=$PWD/$PACKAGE_OUT packaging/macos/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-macos
+          path: ${{ env.PACKAGE_OUT }}/open-pod-macos-arm64.zip
+          retention-days: 1
 
   deny:
     runs-on: ubuntu-24.04

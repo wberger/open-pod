@@ -34,7 +34,8 @@ Disclaimer: open-pod was built with AI assistance.
 
 ## Improvements over the original
 
-- **Platforms:** a native 64-bit program for Linux and Windows, written in Rust on raylib.
+- **Platforms:** a native 64-bit program for Linux, Windows and macOS, written in Rust on
+  raylib.
 - **Frame-rate-independent physics:** the original runs one physics step per frame, so the
   game runs too fast at high frame rates. The port steps the physics at a fixed rate, the
   original's pace, whatever the frame rate. The same inputs give the same race at 60 or 240 Hz.
@@ -62,29 +63,36 @@ Download them from the [releases](https://github.com/wberger/open-pod/releases):
 | Linux | `open-pod-x86_64.AppImage` | one file; needs glibc 2.35+ (Ubuntu 22.04 or newer) |
 | Linux | `open-pod-linux-x86_64.tar.gz` | the same program as a plain file, licences |
 | Windows | `open-pod-windows-x86_64.zip` | `open-pod.exe`, FFmpeg's DLLs, licences |
+| macOS | `open-pod-macos-arm64.zip` | `open-pod.app` with FFmpeg's libraries; Apple Silicon, macOS 11 or newer |
 
 To build them yourself, see [Building](#building).
 
 ### 2. Put them in the game's folder
 
-Copy the AppImage, or the archive's contents, into the original game's folder, beside `DATA`:
+Copy the AppImage, the archive's contents or `open-pod.app` into the original game's folder,
+beside `DATA`:
 
 ```text
 POD GOLD/
 ├── DATA/                     the original data (needs BINARY/ inside)
 ├── Track02.mp3               race music (GOG, Ubisoft); Track02.wav works too
 ├── PODX3Dfx.exe              the original, not used
-└── open-pod-x86_64.AppImage  or open-pod, or open-pod.exe + *.dll
+└── open-pod-x86_64.AppImage  or open-pod, open-pod.exe + *.dll, open-pod.app
 ```
 
 Make the AppImage executable: `chmod +x open-pod-x86_64.AppImage`.
+
+On macOS, the app is not notarized by Apple. Before the first start, run
+`xattr -dr com.apple.quarantine open-pod.app` in the game's folder. Otherwise macOS refuses to
+open it until allowed under System Settings → Privacy & Security, then runs it from a temporary
+copy that does not find `DATA` beside it.
 
 If `DATA` is somewhere else, the game asks for the game's folder at the first start and keeps
 the choice. Or pass `--data /path/to/DATA`, or set `OPEN_POD_DATA_DIR`.
 
 ### 3. Start
 
-Run the AppImage, `open-pod` or `open-pod.exe`. The first start is fullscreen at the monitor's
+Run the AppImage, `open-pod`, `open-pod.exe` or `open-pod.app`. The first start is fullscreen at the monitor's
 resolution with V-Sync on. The logo and intro play first; Escape skips them.
 
 ## Controls
@@ -141,6 +149,7 @@ game's folder:
 |---|---|
 | Linux | `~/.local/share/open-pod/` |
 | Windows | `%APPDATA%\open-pod\` |
+| macOS | `~/Library/Application Support/open-pod/` |
 
 You can change it with `--save-dir DIR` or `OPEN_POD_SAVE_DIR`.
 
@@ -275,7 +284,8 @@ or in the menus:
 | Controls reset to defaults | `controls.toml` was unreadable (unknown key or action, or a race key like F2 bound). The log says why. |
 | Settings look wrong | Delete `settings.toml` in the save folder; the defaults return. |
 
-**Logs** go to the terminal (Linux) or the console window (Windows). For more detail, set
+**Logs** go to the terminal (Linux) or the console window (Windows). On macOS, start
+`open-pod.app/Contents/MacOS/open-pod` from the Terminal to see them. For more detail, set
 `RUST_LOG=debug`.
 
 ## Building
