@@ -2,6 +2,19 @@
 
 Each release's section is its release notes on GitHub.
 
+## 1.2.2
+
+Windows: borderless no longer takes the display exclusively, which turned HDR off. It is now the
+first start's mode.
+
+### Graphics
+
+* Windows: borderless is a plain window over the whole monitor, leaving the display mode and HDR
+  to the desktop. Exclusive fullscreen still changes the display mode: with HDR, choose
+  borderless.
+* The first start is borderless instead of exclusive fullscreen. A saved mode stays: change it in
+  the graphics options.
+
 ## 1.2.1
 
 POD's first release, with 16 tracks, now plays: it stopped after the intro. Without a language
