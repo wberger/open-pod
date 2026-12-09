@@ -2,6 +2,15 @@
 
 Each release's section is its release notes on GitHub.
 
+## 1.2.4
+
+Windows: borderless keeps HDR and its colors on NVIDIA cards too.
+
+### Graphics
+
+* Windows: borderless is 2 pixels larger than the monitor. At exactly its size, NVIDIA's driver
+  could still take the display exclusively: HDR turned off, or the colors were too saturated.
+
 ## 1.2.3
 
 With the data of POD's first release, pressing and releasing the throttle now sound as in the

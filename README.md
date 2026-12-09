@@ -264,7 +264,7 @@ or in the menus:
 | No race music | `Track02.mp3` or `Track02.wav` must be in the folder holding `DATA`. Without it, the music volume is hidden in the options. |
 | Texts in another language than the system's | A GOG copy has only its own language's texts, the first release no English. Others fall back to English. |
 | A style missing in Graphics | Its files (`.BL3`/`.BV3` or `.BL4`/`.BV4`) are incomplete. |
-| Windows: HDR off after playing | Exclusive fullscreen changes the display mode. Choose borderless. |
+| Windows: HDR off, or colors too saturated | Exclusive fullscreen bypasses the desktop. Choose borderless. If it persists on NVIDIA, set "Vulkan/OpenGL present method" to "Prefer layered on DXGI Swapchain" in its control panel. |
 | Stutter, or frames shown unevenly | Keep V-Sync on with the FPS limit at none, or at a divisor of the monitor's rate (60 at 120 Hz). |
 | LAN: sessions do not show | Open UDP ports 1616 and 1617 (or your port and the next) in each machine's firewall, e.g. `sudo ufw allow 1616:1617/udp`. All machines need the same port. |
 | LAN: "The host's game data differs from yours" | The `.BL4` / `.BV4` files differ. Copy the host's `DATA`. |
