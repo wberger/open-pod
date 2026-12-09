@@ -210,7 +210,7 @@ pub struct GraphicsSettings {
 }
 
 impl GraphicsSettings {
-    /// The first start's on a monitor of `monitor`'s size: fullscreen at its size, V-Sync
+    /// The first start's on a monitor of `monitor`'s size: borderless at its size, V-Sync
     /// pacing the frames, no limit. A monitor of no size (unknown) keeps the window's.
     #[must_use]
     pub fn for_monitor(monitor: Resolution) -> Self {
@@ -220,7 +220,7 @@ impl GraphicsSettings {
             DEFAULT_RESOLUTION
         };
         Self {
-            window: WindowMode::Exclusive,
+            window: WindowMode::Borderless,
             resolution,
             vsync: VSync::On,
             frame_rate: FrameRate::Unlimited,
@@ -246,13 +246,13 @@ impl Default for GraphicsSettings {
 mod tests {
     use super::*;
 
-    /// The first start fills the monitor: fullscreen at its size, V-Sync, no limit; a monitor
-    /// of no size keeps the window's.
+    /// The first start fills the monitor: borderless at its size (exclusive's mode change
+    /// turns Windows' HDR off), V-Sync, no limit; a monitor of no size keeps the window's.
     #[test]
     fn the_first_start_fills_the_monitor() {
         let monitor = Resolution::new(2560, 1600);
         let settings = GraphicsSettings::for_monitor(monitor);
-        assert_eq!(settings.window, WindowMode::Exclusive);
+        assert_eq!(settings.window, WindowMode::Borderless);
         assert_eq!(settings.resolution, monitor);
         assert_eq!(settings.vsync, VSync::On);
         assert_eq!(settings.frame_rate, FrameRate::Unlimited);

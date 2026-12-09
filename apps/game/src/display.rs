@@ -47,6 +47,9 @@ pub(crate) struct Display {
     applied: Option<GraphicsSettings>,
     vsync: Option<VSync>,
     fps: Option<u32>,
+    /// Where the window was before borderless.
+    #[cfg(windows)]
+    windowed_at: Vector2,
 }
 
 impl Display {
@@ -57,7 +60,41 @@ impl Display {
             applied: None,
             vsync: cli.no_vsync.then_some(VSync::Off),
             fps: (cli.fps > 0).then_some(cli.fps),
+            #[cfg(windows)]
+            windowed_at: Vector2::default(),
         }
+    }
+
+    // Windows: raylib's borderless gives the window the monitor (GLFW's fullscreen), which the
+    // driver runs exclusive, turning HDR off for good. An undecorated window over the monitor
+    // stays the desktop's.
+
+    #[cfg(windows)]
+    fn enter_borderless(&mut self, rl: &mut RaylibHandle) {
+        self.windowed_at = rl.get_window_position();
+        rl.set_window_state(undecorated());
+        let monitor = get_current_monitor();
+        let at = get_monitor_position(monitor);
+        rl.set_window_position(at.x as i32, at.y as i32);
+        rl.set_window_size(get_monitor_width(monitor), get_monitor_height(monitor));
+    }
+
+    #[cfg(windows)]
+    fn leave_borderless(&mut self, rl: &mut RaylibHandle) {
+        rl.clear_window_state(undecorated());
+        rl.set_window_position(self.windowed_at.x as i32, self.windowed_at.y as i32);
+    }
+
+    #[cfg(not(windows))]
+    #[expect(clippy::unused_self, reason = "Windows' keeps the window's place")]
+    fn enter_borderless(&mut self, rl: &mut RaylibHandle) {
+        rl.toggle_borderless_windowed();
+    }
+
+    #[cfg(not(windows))]
+    #[expect(clippy::unused_self, reason = "Windows' keeps the window's place")]
+    fn leave_borderless(&mut self, rl: &mut RaylibHandle) {
+        rl.toggle_borderless_windowed();
     }
 
     /// Brings the window to `settings` where it differs.
@@ -69,7 +106,8 @@ impl Display {
         for step in steps(self.window, wanted) {
             match step {
                 Step::LeaveFullscreen | Step::EnterFullscreen => rl.toggle_fullscreen(),
-                Step::LeaveBorderless | Step::EnterBorderless => rl.toggle_borderless_windowed(),
+                Step::EnterBorderless => self.enter_borderless(rl),
+                Step::LeaveBorderless => self.leave_borderless(rl),
                 Step::Resize(Resolution { width, height }) => {
                     rl.set_window_size(width as i32, height as i32);
                 }
@@ -92,6 +130,11 @@ impl Display {
         rl.set_target_fps(pacing.limiter);
         self.applied = Some(*settings);
     }
+}
+
+#[cfg(windows)]
+fn undecorated() -> WindowState {
+    WindowState::default().set_window_undecorated(true)
 }
 
 /// raylib's limiter off.
