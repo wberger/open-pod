@@ -2,6 +2,16 @@
 
 Each release's section is its release notes on GitHub.
 
+## 1.2.3
+
+With the data of POD's first release, pressing and releasing the throttle now sound as in the
+original.
+
+### First release
+
+* The throttle's sounds play: one when pressed, one when released, pitched by the engine speed.
+  The Gold edition's data lacks them, so it sounds as before.
+
 ## 1.2.2
 
 Windows: borderless no longer takes the display exclusively, which turned HDR off. It is now the
