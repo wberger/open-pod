@@ -67,16 +67,16 @@ impl Display {
 
     // Windows: raylib's borderless gives the window the monitor (GLFW's fullscreen), which the
     // driver runs exclusive, turning HDR off for good. An undecorated window over the monitor
-    // stays the desktop's.
+    // stays the desktop's, when larger than it (`OVERHANG`).
 
     #[cfg(windows)]
     fn enter_borderless(&mut self, rl: &mut RaylibHandle) {
         self.windowed_at = rl.get_window_position();
         rl.set_window_state(undecorated());
-        let monitor = get_current_monitor();
-        let at = get_monitor_position(monitor);
-        rl.set_window_position(at.x as i32, at.y as i32);
-        rl.set_window_size(get_monitor_width(monitor), get_monitor_height(monitor));
+        let monitors: Vec<Area> = (0..get_monitor_count()).map(Area::of_monitor).collect();
+        let window = borderless(Area::of_monitor(get_current_monitor()), &monitors);
+        rl.set_window_position(window.x, window.y);
+        rl.set_window_size(window.width, window.height);
     }
 
     #[cfg(windows)]
@@ -135,6 +135,62 @@ impl Display {
 #[cfg(windows)]
 fn undecorated() -> WindowState {
     WindowState::default().set_window_undecorated(true)
+}
+
+/// How far the borderless window reaches over the monitor's edge, in pixels: a driver may run
+/// an OpenGL window of exactly the monitor's size exclusive (HDR off, or wrong colours).
+#[cfg(any(windows, test))]
+const OVERHANG: i32 = 2;
+
+/// A monitor's or window's place on the desktop, in pixels.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Area {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+
+#[cfg(any(windows, test))]
+impl Area {
+    #[cfg(windows)]
+    fn of_monitor(monitor: i32) -> Self {
+        let at = get_monitor_position(monitor);
+        Self {
+            x: at.x as i32,
+            y: at.y as i32,
+            width: get_monitor_width(monitor),
+            height: get_monitor_height(monitor),
+        }
+    }
+
+    fn overlaps(self, other: Self) -> bool {
+        self.x < other.x + other.width
+            && other.x < self.x + self.width
+            && self.y < other.y + other.height
+            && other.y < self.y + self.height
+    }
+}
+
+/// The borderless window over `monitor`, one of `monitors`: [`OVERHANG`] taller, or wider where
+/// only that keeps it off the monitor below.
+#[cfg(any(windows, test))]
+fn borderless(monitor: Area, monitors: &[Area]) -> Area {
+    let taller = Area {
+        height: monitor.height + OVERHANG,
+        ..monitor
+    };
+    let wider = Area {
+        width: monitor.width + OVERHANG,
+        ..monitor
+    };
+    let free = |window: &Area| {
+        monitors
+            .iter()
+            .all(|&other| other == monitor || !window.overlaps(other))
+    };
+    [taller, wider].into_iter().find(free).unwrap_or(taller)
 }
 
 /// raylib's limiter off.
@@ -251,6 +307,42 @@ mod tests {
             "refresh unknown"
         );
         assert_eq!(pacing(VSync::Off, 60, 240), limited(0, 60));
+    }
+
+    /// The borderless window covers the monitor but never matches its size, and shows on no
+    /// other monitor where one side is free.
+    #[test]
+    fn borderless_is_larger_than_the_monitor() {
+        let at = |x, y| Area {
+            x,
+            y,
+            width: 1920,
+            height: 1080,
+        };
+        let main = at(0, 0);
+        let (right, below) = (at(1920, 0), at(0, 1080));
+        let taller = Area {
+            height: 1082,
+            ..main
+        };
+        let wider = Area {
+            width: 1922,
+            ..main
+        };
+
+        assert_eq!(borderless(main, &[main]), taller);
+        assert_eq!(borderless(main, &[main, right]), taller);
+        assert_eq!(borderless(main, &[main, below]), wider);
+        assert_eq!(borderless(main, &[main, right, below]), taller, "none free");
+
+        let left = at(-1920, 0);
+        assert_eq!(
+            borderless(left, &[main, left]),
+            Area {
+                height: 1082,
+                ..left
+            }
+        );
     }
 
     const SMALL: Resolution = Resolution::new(1280, 800);
