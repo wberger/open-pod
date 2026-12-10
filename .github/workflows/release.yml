@@ -1,4 +1,4 @@
-# A push to main releases the workspace version: CI, then the AppImage and the Windows zip built
+# A push to main releases the workspace version: CI, then the Linux and Windows packages built
 # in their containers (packaging/container.sh), tagged v<version>, with the version's section of
 # CHANGELOG.md as notes. A version already released, or without notes, fails: bump `version` in
 # Cargo.toml and write its notes before merging to main.

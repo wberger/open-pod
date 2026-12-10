@@ -60,30 +60,31 @@ Download them from the [releases](https://github.com/wberger/open-pod/releases):
 | System | Package | Contents |
 |---|---|---|
 | Linux | `open-pod-x86_64.AppImage` | one file; needs glibc 2.35+ (Ubuntu 22.04 or newer) |
+| Linux | `open-pod-linux-x86_64.tar.gz` | the same program as a plain file, licences |
 | Windows | `open-pod-windows-x86_64.zip` | `open-pod.exe`, FFmpeg's DLLs, licences |
 
 To build them yourself, see [Building](#building).
 
 ### 2. Put them in the game's folder
 
-Copy the AppImage, or the zip's contents, into the original game's folder, beside `DATA`:
+Copy the AppImage, or the archive's contents, into the original game's folder, beside `DATA`:
 
 ```text
 POD GOLD/
 ├── DATA/                     the original data (needs BINARY/ inside)
 ├── Track02.mp3               race music (GOG, Ubisoft); Track02.wav works too
 ├── PODX3Dfx.exe              the original, not used
-└── open-pod-x86_64.AppImage  or open-pod.exe + *.dll
+└── open-pod-x86_64.AppImage  or open-pod, or open-pod.exe + *.dll
 ```
 
-On Linux, make the file executable: `chmod +x open-pod-x86_64.AppImage`.
+Make the AppImage executable: `chmod +x open-pod-x86_64.AppImage`.
 
 If `DATA` is somewhere else, the game asks for the game's folder at the first start and keeps
 the choice. Or pass `--data /path/to/DATA`, or set `OPEN_POD_DATA_DIR`.
 
 ### 3. Start
 
-Run the AppImage or `open-pod.exe`. The first start is fullscreen at the monitor's
+Run the AppImage, `open-pod` or `open-pod.exe`. The first start is fullscreen at the monitor's
 resolution with V-Sync on. The logo and intro play first; Escape skips them.
 
 ## Controls
@@ -260,7 +261,7 @@ or in the menus:
 | Problem | Remedy |
 |---|---|
 | "POD data directory not found" | Choose the game's folder in the dialog, put the program beside `DATA`, or use `--data` / `OPEN_POD_DATA_DIR`. `DATA` must contain `BINARY/`. |
-| Linux: the AppImage does not start | Install FUSE 2 (`libfuse2`), or run `./open-pod-x86_64.AppImage --appimage-extract-and-run`. Older than glibc 2.35: not supported. |
+| Linux: the AppImage does not start | Install FUSE 2 (`libfuse2`), or run `./open-pod-x86_64.AppImage --appimage-extract-and-run`, or take the `.tar.gz`. Older than glibc 2.35: not supported. |
 | No race music | `Track02.mp3` or `Track02.wav` must be in the folder holding `DATA`. Without it, the music volume is hidden in the options. |
 | Texts in another language than the system's | A GOG copy has only its own language's texts, the first release no English. Others fall back to English. |
 | A style missing in Graphics | Its files (`.BL3`/`.BV3` or `.BL4`/`.BV4`) are incomplete. |

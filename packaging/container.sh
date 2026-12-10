@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds a package in its container: ./container.sh linux|windows
-#   linux   → target/container/linux/open-pod-x86_64.AppImage
+#   linux   → target/container/linux/open-pod-x86_64.AppImage, open-pod-linux-x86_64.tar.gz
 #   windows → target/container/windows/open-pod-windows-x86_64.zip
 # Needs podman or docker. The image is built once; the workspace is mounted, not copied.
 set -euo pipefail

@@ -1,6 +1,7 @@
-# Sourced by the package builds: FFmpeg built once, LGPL, shared, only the films' and music's codecs.
+# Sourced by the package builds: FFmpeg built once, LGPL, only the films' and music's codecs.
 #   build_ffmpeg OUT [configure args...]   → OUT/ffmpeg (lib, include, bin), OUT/ffmpeg-$FFMPEG_VERSION.tar.xz
-#   ffmpeg_license OUT DEST                → DEST/COPYING.LGPLv2.1, DEST/README
+#     shared; with "${FFMPEG_STATIC[@]}" static
+#   ffmpeg_license OUT DEST [HOW LINKED]   → DEST/COPYING.LGPLv2.1, DEST/README
 
 FFMPEG_VERSION=9.1
 FFMPEG_URL=https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz
@@ -17,6 +18,9 @@ FFMPEG_CONFIGURE=(
     --enable-parser=mpegaudio
     --enable-decoder=indeo4,adpcm_ms,adpcm_ima_wav,pcm_s16le,pcm_u8,mp3,mp3float
 )
+
+# For linking into the program, which is position independent. Overrides the above.
+FFMPEG_STATIC=(--disable-shared --enable-static --enable-pic)
 
 build_ffmpeg() {
     local out=$1
@@ -40,11 +44,12 @@ build_ffmpeg() {
 
 ffmpeg_license() {
     local out=$1 dest=$2
+    local linked=${3:-as shared libraries beside it, which may be replaced}
     mkdir -p "$dest"
     cp "$out/ffmpeg-$FFMPEG_VERSION/COPYING.LGPLv2.1" "$dest/"
     cat > "$dest/README" <<EOF
 This program uses FFmpeg $FFMPEG_VERSION (https://ffmpeg.org) under the LGPL 2.1 or later,
-as shared libraries beside it, which may be replaced.
+$linked.
 Source: $FFMPEG_URL (also distributed beside this package)
 Configured: ${FFMPEG_CONFIGURE[*]}
 EOF

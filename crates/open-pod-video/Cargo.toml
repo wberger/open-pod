@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# FFmpeg linked into the program: needs its static libraries in FFMPEG_DIR.
+static-ffmpeg = ["ffmpeg-next/static"]
+
 [dependencies]
 ffmpeg-next.workspace = true
 thiserror.workspace = true
