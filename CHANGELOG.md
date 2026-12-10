@@ -2,6 +2,23 @@
 
 Each release's section is its release notes on GitHub.
 
+## 1.2.5
+
+open-pod now runs on Macs with Apple Silicon. Linux gets a second package, a plain archive.
+
+### macOS
+
+* `open-pod-macos-arm64.zip` holds `open-pod.app`, for macOS 11 or newer. Apple has not notarized
+  it: the README has the command needed before the first start.
+
+### Linux
+
+* `open-pod-linux-x86_64.tar.gz` holds the program as a plain file, for systems on which the
+  AppImage does not start.
+* FFmpeg is now part of the program. Virus scanners took its small `libavformat.so` for a trojan.
+  Some also flag AppImage's own official launcher, a false positive too: the archive does not
+  have it.
+
 ## 1.2.4
 
 Windows: borderless keeps HDR and its colors on NVIDIA cards too.
