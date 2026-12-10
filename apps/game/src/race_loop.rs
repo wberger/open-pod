@@ -24,6 +24,7 @@ use crate::Racer;
 use crate::cheats::{RaceCheats, Screenshots};
 use crate::cli::Cli;
 use crate::frame_stats::{FrameStats, Phase, Scene};
+use crate::headlights::Headlights;
 use crate::hud::GameHud;
 use crate::human::Driving;
 use crate::menus::Loading;
@@ -57,6 +58,7 @@ struct CodeTargets<'r> {
     session: &'r mut Session,
     hud: &'r mut GameHud,
     rear: &'r mut RearView,
+    headlights: &'r mut Headlights,
 }
 
 /// Which typed codes a race takes.
@@ -86,6 +88,7 @@ fn cheat(
         session,
         hud,
         rear,
+        headlights,
     } = race;
     if setup.mode == RaceMode::TestDrive {
         return;
@@ -101,6 +104,7 @@ fn cheat(
                     session.win_race(racer);
                 }
             }
+            Code::Headlights(racer) => headlights.toggle(racer),
             Code::Debug => {
                 cheats.debug = open_pod_hud::DebugKeys::On;
                 hud.enable_debug();
@@ -561,6 +565,7 @@ impl RaceLoop {
             session,
             hud: &mut self.hud,
             rear: &mut graphics.rear,
+            headlights: &mut graphics.headlights,
         };
         let session_codes = if alone {
             SessionCodes::All

@@ -60,6 +60,15 @@ pub struct CarPose {
 }
 
 impl CarPose {
+    /// From the chassis part's frame to the world, in renderer space.
+    #[must_use]
+    pub fn chassis_frame(&self) -> Mat4 {
+        let [x, y, z] = self.rows.map(from_pod_f32);
+        // Rows are the car's axes; in renderer space they are the columns (X, Z, −Y).
+        Mat4::from_translation(from_pod_f32(self.chassis))
+            * Mat4::from_mat3(Mat3::from_cols(x, z, -y))
+    }
+
     /// The pose `blend` of the way from `self` to `next`. Between two ticks the axes stay
     /// close, so blending them linearly and re-normalising is enough.
     #[must_use]
@@ -158,11 +167,8 @@ impl CarRig {
         if let (PartKind::Shadow { .. }, Some(shadow)) = (kind, pose.shadow) {
             return shadow_transform(&shadow);
         }
-        let [x, y, z] = pose.rows.map(from_pod_f32);
-        // Rows are the car's axes; in renderer space they are the columns (X, Z, −Y).
-        let basis = Mat3::from_cols(x, z, -y);
-        let chassis = from_pod_f32(pose.chassis);
-        let body = Mat4::from_translation(chassis - z * self.lowered) * Mat4::from_mat3(basis);
+        // The body hangs below the chassis part, along the car's up axis (renderer Y).
+        let body = pose.chassis_frame() * Mat4::from_translation(Vec3::NEG_Y * self.lowered);
         let PartKind::Wheel(wheel) = kind else {
             return body;
         };

@@ -1,14 +1,47 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 use open_pod_formats::track::AnimationFrame;
 use open_pod_mesh::light::RenderProfile;
-use open_pod_mesh::{LayerKind, SignPlace, TrackScene, TriMesh, light};
+use open_pod_mesh::{Headlight, LayerKind, SignPlace, TrackScene, TriMesh, light};
 use raylib::prelude::*;
 
+use crate::convert::vec3;
 use crate::gpu::Switch;
 use crate::{Fill, Filtering, GpuModel, GpuTexture, RenderError};
 
-/// Vertex shader of track geometry: raylib's inputs plus the view depth for the game view.
+/// Headlights at once: every racer's.
+const MAX_HEADLIGHTS: usize = 8;
+
+/// GLSL of the headlights' light index at a world point, summed (`open_pod_mesh::Headlight::index_at`).
+macro_rules! headlights_glsl {
+    () => {
+        r"#version 330
+const int MAX_LAMPS = 8;
+uniform int lampCount;
+uniform vec3 lampPosition[MAX_LAMPS];
+uniform vec3 lampAxis[MAX_LAMPS];
+// Length, squared tangent of the half angle, intensity.
+uniform vec3 lampShape[MAX_LAMPS];
+float headlights(vec3 at) {
+    float sum = 0.0;
+    for (int i = 0; i < lampCount; i++) {
+        vec3 d = at - lampPosition[i];
+        float a = dot(d, lampAxis[i]);
+        vec3 shape = lampShape[i];
+        if (a > 0.0 && a < shape.x) {
+            float across = (dot(d, d) - a * a) / (a * a * shape.y);
+            float along = 1.0 - a / shape.x;
+            sum += shape.z * max(1.0 - across, 0.0) * along * along;
+        }
+    }
+    return sum;
+}
+"
+    };
+}
+
+/// Vertex shader of track geometry: raylib's inputs plus the view depth for the game view
+/// and the place in the world for the headlights.
 pub(crate) const TRACK_VS: &str = r"#version 330
 in vec3 vertexPosition;
 in vec2 vertexTexCoord;
@@ -19,10 +52,13 @@ uniform mat4 matModel;
 centroid out vec2 fragTexCoord;
 out vec4 fragColor;
 out float fragDepth;
+out vec3 fragWorld;
 void main() {
+    vec4 world = matModel * vec4(vertexPosition, 1.0);
     fragTexCoord = vertexTexCoord;
     fragColor = vertexColor;
-    fragDepth = -(matView * matModel * vec4(vertexPosition, 1.0)).z;
+    fragWorld = world.xyz;
+    fragDepth = -(matView * world).z;
     gl_Position = mvp * vec4(vertexPosition, 1.0);
 }
 ";
@@ -36,10 +72,16 @@ void main() {
 /// In the game view the race fog darkens towards black from 10 units before the race
 /// set-up's far plane, and the track's far plane clips (`open_pod_mesh::light`). The fog term is added to `s` *(exact for textured
 /// faces, whose vertex colour is a grey light value)*.
-pub(crate) const TRACK_FS: &str = r"#version 330
+///
+/// The headlights add to `s` likewise, per pixel *(port: the game lights the vertices, which is
+/// coarse on the road's large faces)*.
+pub(crate) const TRACK_FS: &str = concat!(
+    headlights_glsl!(),
+    r"
 centroid in vec2 fragTexCoord;
 in vec4 fragColor;
 in float fragDepth;
+in vec3 fragWorld;
 uniform sampler2D texture0;
 uniform vec4 colDiffuse;
 uniform int gameView;
@@ -53,6 +95,9 @@ out vec4 finalColor;
 // Glide (PODX3DFX): above the plain colour the light adds grey, 4 per row of 1/32.
 const float GLIDE_GREY = 128.0 / 255.0;
 const vec2 STIPPLE_BAND = vec2(0.1, 0.25);
+// The light index of the plain colour, `s` = 1, and the brightest `s`.
+const float PLAIN_LIGHT = 8192.0;
+const float FULL_LIGHT = 2.0;
 void main() {
     vec4 texel = texture(texture0, fragTexCoord);
     if (fragColor.a < 0.5 && max(texel.r, max(texel.g, texel.b)) < 0.5 / 255.0) {
@@ -63,12 +108,15 @@ void main() {
     if (stippled && ((int(gl_FragCoord.x) ^ int(gl_FragCoord.y)) & 1) == 0) {
         discard;
     }
+    bool unlit = fragColor.a > 0.25 && fragColor.a < 0.75;
     vec3 s = 2.0 * fragColor.rgb;
+    if (lampCount > 0 && !unlit) {
+        s = min(s + headlights(fragWorld) / PLAIN_LIGHT, FULL_LIGHT);
+    }
     if (gameView != 0) {
         if (fragDepth > drawDistance) {
             discard;
         }
-        bool unlit = fragColor.a > 0.25 && fragColor.a < 0.75;
         if (!unlit) {
             s = max(s + max(fragDepth - fogStart, 0.0) * fogRate, 0.0);
         }
@@ -79,12 +127,15 @@ void main() {
         : texel.rgb * min(s, 1.0) + (1.0 - texel.rgb) * above;
     finalColor = vec4(lit * colDiffuse.rgb, colDiffuse.a);
 }
-";
+"
+);
 
 /// Vertex shader of the 3dfx mirror faces: the vertex light (`light::mirror_light`), in the game
 /// view fogged by its depth, gives the grey (`light::mirror_grey`), interpolated as Glide does. The
 /// fog only takes the grey: the texel stays.
-pub(crate) const MIRROR_VS: &str = r"#version 330
+pub(crate) const MIRROR_VS: &str = concat!(
+    headlights_glsl!(),
+    r"
 in vec3 vertexPosition;
 in vec2 vertexTexCoord;
 in vec4 vertexColor;
@@ -101,8 +152,9 @@ out float fragDepth;
 const float MAX_LIGHT = 16382.0;
 void main() {
     fragTexCoord = vertexTexCoord;
-    fragDepth = -(matView * matModel * vec4(vertexPosition, 1.0)).z;
-    float light = vertexColor.g * 255.0 * lightStep;
+    vec4 world = matModel * vec4(vertexPosition, 1.0);
+    fragDepth = -(matView * world).z;
+    float light = vertexColor.g * 255.0 * lightStep + headlights(world.xyz);
     if (gameView != 0) {
         light += max(fragDepth - fogStart, 0.0) * fogRate;
     }
@@ -111,7 +163,8 @@ void main() {
     fragColor = vec4(vec3(float(grey) / 255.0), vertexColor.a);
     gl_Position = mvp * vec4(vertexPosition, 1.0);
 }
-";
+"
+);
 
 /// Fragment shader of the 3dfx mirror faces: `texel·α + grey`, blended with α over black. The
 /// game's blend sees only black and the reflected cars there, and the viewer has no cars, so the
@@ -175,6 +228,8 @@ pub struct GpuTrack {
     _sign_shader: Shader,
     mirror_shader: Shader,
     mirror_game_view: i32,
+    lamps: LampLocations,
+    mirror_lamps: LampLocations,
 }
 
 struct Locations {
@@ -182,6 +237,40 @@ struct Locations {
     fog_start: i32,
     fog_rate: i32,
     draw_distance: i32,
+}
+
+/// Where a shader takes the headlights (`headlights_glsl`).
+struct LampLocations {
+    count: i32,
+    position: i32,
+    axis: i32,
+    shape: i32,
+}
+
+impl LampLocations {
+    fn of(shader: &Shader) -> Self {
+        Self {
+            count: shader.get_shader_location("lampCount"),
+            position: shader.get_shader_location("lampPosition"),
+            axis: shader.get_shader_location("lampAxis"),
+            shape: shader.get_shader_location("lampShape"),
+        }
+    }
+
+    fn set(&self, shader: &mut Shader, lamps: &[Headlight]) {
+        let lamps = &lamps[..lamps.len().min(MAX_HEADLIGHTS)];
+        shader.set_shader_value(self.count, lamps.len() as i32);
+        if lamps.is_empty() {
+            return;
+        }
+        let all = |of: fn(&Headlight) -> Vec3| -> Vec<Vector3> {
+            lamps.iter().map(|lamp| vec3(of(lamp))).collect()
+        };
+        shader.set_shader_value_v(self.position, &all(|lamp| lamp.position));
+        shader.set_shader_value_v(self.axis, &all(|lamp| lamp.axis));
+        let shapes = all(|lamp| Vec3::new(lamp.radius, lamp.tan2, lamp.intensity));
+        shader.set_shader_value_v(self.shape, &shapes);
+    }
 }
 
 /// What a track is drawn for.
@@ -281,6 +370,8 @@ impl GpuTrack {
                 Ok(model)
             })
             .collect::<Result<Vec<_>, RenderError>>()?;
+        let lamps = LampLocations::of(&shader);
+        let mirror_lamps = LampLocations::of(&mirror_shader);
         log::debug!(
             "uploaded {} track models, {} animated objects",
             layers.len(),
@@ -299,6 +390,8 @@ impl GpuTrack {
             _sign_shader: sign_shader,
             mirror_shader,
             mirror_game_view,
+            lamps,
+            mirror_lamps,
         })
     }
 
@@ -344,6 +437,12 @@ impl GpuTrack {
         self.shader.set_shader_value(self.locations.game_view, game);
         self.mirror_shader
             .set_shader_value(self.mirror_game_view, game);
+    }
+
+    /// The headlights burning now, in the world.
+    pub fn set_headlights(&mut self, lamps: &[Headlight]) {
+        self.lamps.set(&mut self.shader, lamps);
+        self.mirror_lamps.set(&mut self.mirror_shader, lamps);
     }
 
     /// Draws the layers of the kinds `shows` and the route sectors `sectors` accepts. Animated

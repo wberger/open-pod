@@ -20,6 +20,7 @@ mod ghosts;
 #[cfg(windows)]
 mod gpu;
 mod grid;
+mod headlights;
 mod hud;
 mod human;
 mod input;

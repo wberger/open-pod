@@ -53,6 +53,10 @@ impl RaceCheats {
     /// This frame's keys; the codes they complete.
     pub(crate) fn read(&mut self, rl: &mut RaylibHandle) -> Vec<Code> {
         let mut keys = Vec::new();
+        // Tab types no character.
+        if rl.is_key_pressed(KeyboardKey::KEY_TAB) {
+            keys.push(Key::Tab);
+        }
         while let Some(c) = rl.get_char_pressed() {
             if c.is_ascii_alphabetic() {
                 keys.push(Key::Letter(c.to_ascii_uppercase()));

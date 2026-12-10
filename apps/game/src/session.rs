@@ -1363,6 +1363,12 @@ impl Session {
         self.humans[human].pose.1
     }
 
+    /// Every car as of the newest tick, by racer.
+    pub(crate) fn latest_poses(&self) -> impl Iterator<Item = CarPose> + '_ {
+        let humans = (0..self.humans.len()).map(|h| self.latest_car_pose(h));
+        humans.chain(self.latest_rival_poses().map(|(pose, _)| pose))
+    }
+
     /// A human's camera's view direction as of the newest tick, in POD axes.
     pub(crate) fn latest_view_forward(&self, human: usize) -> [f32; 3] {
         self.humans[human].view.1.forward.to_array()

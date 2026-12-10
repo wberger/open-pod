@@ -253,6 +253,7 @@ Type them during a race:
 | `RETRO` | rear-view mirror |
 | `MAP`, `LABEL` | F9 steps the map; names over the cars |
 | `SCRSHOTS` | F12 saves a screenshot to the save folder |
+| Tab, `FOX`*n* | racer *n*'s headlights on or off |
 | `BONZAI` | the HUD's debug keys |
 
 or in the menus:

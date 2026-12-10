@@ -12,8 +12,8 @@ use open_pod_mesh::chrome::ChromeMap;
 use open_pod_mesh::coords::from_pod_f32;
 use open_pod_mesh::light::{PLAIN_FACTOR, RenderProfile, repair_glow, repair_tint};
 use open_pod_mesh::{
-    BodyDamage, CarLighting, CarPose, CarRig, LightMode, LitPoint, PartKind, SceneOptions,
-    SignPlace, SignPlayer, TextureAtlas, TrackScene, VehicleScene, build_lit_mesh,
+    BodyDamage, CarLighting, CarPose, CarRig, Headlight, LightMode, LitPoint, PartKind,
+    SceneOptions, SignPlace, SignPlayer, TextureAtlas, TrackScene, VehicleScene, build_lit_mesh,
     build_tinted_mesh, sign_frame, trail_mesh, trail_positions, trail_white,
 };
 use open_pod_physics::{AnimationPlayer, Car, PLUME_QUADS, RIBBON_QUADS, WHEELS};
@@ -25,6 +25,7 @@ use raylib::prelude::*;
 
 use crate::cheats::Labels;
 use crate::frame_stats::{FrameStats, Phase, Scene};
+use crate::headlights::Headlights;
 use crate::hud::{GameHud, Label};
 use crate::look;
 use crate::rear_view::RearView;
@@ -61,6 +62,8 @@ pub(crate) struct Graphics<'a> {
     signs: Vec<SignPlayer>,
     /// `RETRO`'s mirror, for one view.
     pub(crate) rear: RearView,
+    /// `FOX`'s headlights.
+    pub(crate) headlights: Headlights,
 }
 
 /// One car on screen: its scene, how its parts sit, and what its vertex light is built from.
@@ -87,6 +90,8 @@ struct SceneLight<'a> {
     profile: RenderProfile,
     /// The camera's forward direction.
     view: glam::Vec3,
+    /// The headlights burning, by racer.
+    headlights: &'a [(usize, Headlight)],
 }
 
 impl<'a> CarGraphics<'a> {
@@ -127,6 +132,7 @@ impl<'a> CarGraphics<'a> {
             lighting,
             profile,
             view,
+            headlights,
         } = *scene_light;
         let level = car.damage.pulse.level();
         let (glow, tint) = match (car.damage.repairing, profile) {
@@ -143,6 +149,13 @@ impl<'a> CarGraphics<'a> {
         };
         // The sector the draw loop reads: stored from the rear right wheel's.
         let sources = lighting.sources(car.parts[1].sector);
+        // A lamp sits on its car's nose: it lights the others.
+        let lamps = |at| -> i32 {
+            let others = headlights
+                .iter()
+                .filter(|(of, _)| racer_number(*of) != number);
+            others.map(|(_, lamp)| lamp.index_at(at)).sum()
+        };
         // Only the body pieces in their current state are drawn, so only they are lit.
         let shown = SceneOptions {
             body: Some(body),
@@ -159,7 +172,7 @@ impl<'a> CarGraphics<'a> {
                             .transform_vector3(corner.normal)
                             .normalize_or_zero(),
                     };
-                    lighting.index(mode, &sources, point, view)
+                    lighting.index(mode, &sources, point, view) + lamps(point.position)
                 }),
             };
             self.scene.recolor(*kind, &lit.colors);
@@ -270,6 +283,7 @@ impl<'a> Graphics<'a> {
             viewed: vec![None; humans.len()],
             signs: vec![SignPlayer::default(); humans.len()],
             rear: RearView::default(),
+            headlights: Headlights::new(cars.humans.iter().chain(cars.rivals).copied()),
             humans,
             rivals,
             ghosts,
@@ -295,7 +309,9 @@ impl<'a> Graphics<'a> {
             return;
         }
         self.lit_tick = Some(session.ticks);
+        let headlights = self.headlights.burning(session.latest_poses());
         let light = SceneLight {
+            headlights: &headlights,
             lighting: &self.lighting,
             profile: self.profile,
             view: from_pod_f32(session.latest_view_forward(session.views[0])),
@@ -388,6 +404,9 @@ impl<'a> Graphics<'a> {
         let viewports = open_pod_render::views(layout, screen);
 
         let dt = self.animate(session, seconds);
+        let headlights = self.headlights.burning(session.shown_poses().into_iter());
+        let lamps: Vec<Headlight> = headlights.into_iter().map(|(_, lamp)| lamp).collect();
+        self.track.set_headlights(&lamps);
 
         let fov = open_pod_render::game_fov_degrees(self.profile);
         // The sign stands for a view of the screen's height or half of it.

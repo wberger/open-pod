@@ -22,6 +22,18 @@ pub enum Key {
     Letter(char),
     /// The racer of a digit: `1` is racer 0.
     Racer(usize),
+    /// Tab.
+    Tab,
+}
+
+impl Key {
+    /// The key of a code's character.
+    fn of(character: char) -> Self {
+        match character {
+            '\t' => Self::Tab,
+            letter => Self::Letter(letter),
+        }
+    }
 }
 
 /// Where the codes are matched: each place has its own.
@@ -40,6 +52,8 @@ pub enum Code {
     Race(usize),
     /// `CHAMP`*n*: as `RACE`*n*, in a championship, whose last race this one becomes.
     Championship(usize),
+    /// Tab, `FOX`*n*: the headlights of racer *n* − 1, or not.
+    Headlights(usize),
     /// `BONZAI`: the debug elements' keys work.
     Debug,
     /// `HOLIGAN`: every car wrecked.
@@ -80,9 +94,15 @@ impl Code {
 /// A code that takes a racer digit, and the code it makes.
 type RacerCode = (&'static str, fn(usize) -> Code);
 
-/// The race's codes with a racer digit, `CHAMP` first as the original tests it.
-const RACER_CODES: [RacerCode; 2] = [("CHAMP", Code::Championship), ("RACE", Code::Race)];
-/// The race's other codes. The original's `FOX`, `DAMAG`, `BROAD` (network), `GAMA` and
+/// The race's codes with a racer digit, `CHAMP` first as the original tests it. `FOX` needs
+/// Tab before it, so that driving with those letters does not type it. The original wants Backspace
+/// before that, which here puts the car back on the track.
+const RACER_CODES: [RacerCode; 3] = [
+    ("CHAMP", Code::Championship),
+    ("RACE", Code::Race),
+    ("\tFOX", Code::Headlights),
+];
+/// The race's other codes. The original's `DAMAG`, `BROAD` (network), `GAMA` and
 /// `SINC` (3dfx hardware) are not in.
 const RACE_CODES: [(&str, Code); 8] = [
     ("BONZAI", Code::Debug),
@@ -152,7 +172,7 @@ impl Typed {
                 .chars()
                 .rev()
                 .zip(self.history.iter().skip(skip))
-                .all(|(letter, &key)| key == Key::Letter(letter))
+                .all(|(letter, &key)| key == Key::of(letter))
     }
 }
 
@@ -166,7 +186,7 @@ mod tests {
             .filter_map(|c| {
                 let key = match c.to_digit(10) {
                     Some(digit) => Key::Racer(digit as usize - 1),
-                    None => Key::Letter(c),
+                    None => Key::of(c),
                 };
                 typed.press(key, context)
             })
@@ -229,6 +249,14 @@ mod tests {
         );
         let kept: Vec<Code> = codes.into_iter().filter(|c| c.in_session()).collect();
         assert_eq!(kept, [Code::Map, Code::Labels]);
+    }
+
+    /// `FOX2` needs Tab before it and stays out of a network race.
+    #[test]
+    fn fox_takes_tab_and_a_racer_digit() {
+        assert_eq!(typed("\tFOX2", Context::Race), [Code::Headlights(1)]);
+        assert_eq!(typed("FOX2", Context::Race), []);
+        assert!(!Code::Headlights(1).in_session());
     }
 
     /// Each place has its codes: `MIROR` only in the menus, `CRASH` only in a race.
