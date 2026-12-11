@@ -71,6 +71,7 @@ impl Human {
     /// At the wheel of `car`, the camera settled behind it as the race start does.
     pub(crate) fn new(racer: usize, car: &Car, world: &CollisionWorld) -> Self {
         let mut camera = Camera::behind(car);
+        camera.whole_units();
         for _ in 0..SETTLE_STEPS {
             camera.update(car, world, SETTLE_DT);
         }

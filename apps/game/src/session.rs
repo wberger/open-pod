@@ -1232,6 +1232,7 @@ impl Session {
             }
             let ceiling = self.ceilings.get(human.watched).copied().flatten();
             human.camera.set_mode(mode, ceiling);
+            human.camera.whole_units();
             for _ in 0..SETTLE_STEPS {
                 human.camera.update(car, &self.world, SETTLE_DT);
             }

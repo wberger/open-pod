@@ -204,6 +204,15 @@ impl Camera {
         }
     }
 
+    /// The race start's distance and height: the game reads them back from its settings in whole
+    /// units, so a mode's 5.30 starts the race as 5. Also what a free restores.
+    pub fn whole_units(&mut self) {
+        let whole = |value: Fixed| Fixed::from_int(value.to_int());
+        self.distance = whole(self.distance);
+        self.height = whole(self.height);
+        self.saved = (whole(self.saved.0), whole(self.saved.1));
+    }
+
     /// Height parameter.
     #[must_use]
     pub fn height(&self) -> Fixed {
@@ -521,6 +530,18 @@ mod tests {
             (camera.distance, camera.height),
             (distance + step + step, Fixed::ONE)
         );
+    }
+
+    /// The race start reads distance and height back from the settings in whole units: the far
+    /// chase's 5.30 and 3.10 become 5 and 3, also for what a free restores.
+    #[test]
+    fn a_race_starts_in_whole_units() {
+        let mut camera = chase();
+        camera.whole_units();
+        let whole = (Fixed::from_int(3), Fixed::from_int(5));
+        assert_eq!((camera.height, camera.distance), whole);
+        camera.apply(CameraEvent::Free);
+        assert_eq!((camera.height, camera.distance), whole);
     }
 
     /// A free before any ceiling keeps the mode's height and distance: the mode set them as the
