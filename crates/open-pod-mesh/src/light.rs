@@ -60,7 +60,7 @@ pub fn fog_rate(profile: RenderProfile) -> f32 {
 }
 
 /// The far plane of a race on the track: PODX3DFX draws the panorama first and leaves the far plane
-/// at 800, so the track beyond the fog shows black up to there; PODMMX restores it.
+/// at 800, so it draws the track up to there; PODMMX restores it.
 pub fn draw_distance(profile: RenderProfile, world: &World) -> f32 {
     match profile {
         RenderProfile::Glide if world.background_on != 0 => PANORAMA_DRAW_DISTANCE,
