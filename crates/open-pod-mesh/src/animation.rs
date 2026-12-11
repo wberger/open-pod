@@ -14,6 +14,8 @@ pub struct AnimatedObject {
     pub atlas: usize,
     /// The object in its own frame, lit in its first pose.
     pub mesh: TriMesh,
+    /// Its corners, relit in each pose as the view moves.
+    pub lit: crate::ViewLit,
     /// World transform per animation frame.
     pub poses: Vec<Mat4>,
     /// Its placement's number ([`open_pod_formats::track::Animations::numbered`]).
@@ -87,6 +89,7 @@ mod tests {
         let object = AnimatedObject {
             atlas: 0,
             mesh: TriMesh::default(),
+            lit: crate::ViewLit::new(crate::light::RenderProfile::Software),
             poses: (0..4)
                 .map(|i| Mat4::from_translation(Vec3::X * i as f32))
                 .collect(),

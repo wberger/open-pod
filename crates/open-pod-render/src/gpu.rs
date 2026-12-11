@@ -357,6 +357,8 @@ pub enum CrossFadePass {
 pub(crate) const GHOST_FS: &str = r"#version 330
 centroid in vec2 fragTexCoord;
 in vec4 fragColor;
+// The grey per corner, interpolated as Glide does (crate::track::TRACK_VS).
+in vec3 fragGrey;
 uniform sampler2D texture0;
 uniform vec4 colDiffuse;
 out vec4 finalColor;
@@ -368,8 +370,7 @@ void main() {
         discard;
     }
     float alpha = colDiffuse.a;
-    vec3 above = max(2.0 * fragColor.rgb - 1.0, 0.0);
-    vec3 grey = min(GHOST_BASE + GHOST_GREY * above, 1.0);
+    vec3 grey = min(GHOST_BASE + GHOST_GREY * fragGrey, 1.0);
     finalColor = vec4(min(texel.rgb * alpha + grey, 1.0), alpha);
 }
 ";

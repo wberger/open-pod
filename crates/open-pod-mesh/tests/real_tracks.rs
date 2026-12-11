@@ -422,3 +422,33 @@ fn every_track_has_the_wrong_way_sign() {
         }
     }
 }
+
+/// Every object's corners line up with its vertices, so it can be relit as the view moves.
+#[test]
+fn every_object_can_be_relit() {
+    let Some(root) = locate_data_dir(None) else {
+        eprintln!("POD data not found; skipping real-data test");
+        return;
+    };
+    let data = GameData::new(DirSource::new(root));
+    for entry in data.tracks(AssetVariant::Voodoo).unwrap() {
+        let id = &entry.id;
+        let track = data.load_track(&entry).unwrap();
+        let scene = TrackScene::from_track(&track, RenderProfile::Glide);
+        let relit = |lit: &open_pod_mesh::ViewLit, mesh: &open_pod_mesh::TriMesh| {
+            let colors = lit.colors(mesh, glam::Mat4::IDENTITY, scene.object_light, Vec3::X);
+            assert_eq!(colors.len(), mesh.vertex_count(), "{id}");
+        };
+        for layer in &scene.layers {
+            if let Some(lit) = &layer.lit {
+                relit(lit, &layer.mesh);
+            }
+        }
+        for object in &scene.movable_objects {
+            relit(&object.lit, &object.mesh);
+        }
+        for object in &scene.animated_objects {
+            relit(&object.lit, &object.mesh);
+        }
+    }
+}

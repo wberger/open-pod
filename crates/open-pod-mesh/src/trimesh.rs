@@ -2,7 +2,7 @@
 use glam::{Mat4, Vec2, Vec3};
 use open_pod_formats::common::{FaceFill, Mesh, Shading};
 
-use crate::light::RenderProfile;
+use crate::light::{ObjectLight, RenderProfile};
 use crate::{Rgba, TextureAtlas, color, coords};
 
 /// An indexed triangle mesh in renderer space.
@@ -104,9 +104,19 @@ impl TriMesh {
     /// Splits the mesh into pieces of at most `max_vertices` vertices each, without
     /// splitting a triangle. Renderers with 16-bit indices need this for large meshes.
     pub fn split(&self, max_vertices: usize) -> Vec<TriMesh> {
+        self.split_with_sources(max_vertices)
+            .into_iter()
+            .map(|(piece, _)| piece)
+            .collect()
+    }
+
+    /// [`Self::split`], each piece with the source index of each of its vertices: what a
+    /// recolouring of the whole mesh needs to recolour the pieces.
+    pub fn split_with_sources(&self, max_vertices: usize) -> Vec<(TriMesh, Vec<usize>)> {
         assert!(max_vertices >= 3, "a piece must hold at least one triangle");
         let mut pieces = Vec::new();
         let mut piece = TriMesh::default();
+        let mut sources = Vec::new();
         // Index of each source vertex in the current piece, if already copied.
         let mut remap = vec![u32::MAX; self.vertex_count()];
         for tri in self.indices.as_chunks::<3>().0 {
@@ -115,7 +125,7 @@ impl TriMesh {
                 .filter(|&&i| remap[i as usize] == u32::MAX)
                 .count();
             if piece.vertex_count() + new > max_vertices {
-                pieces.push(std::mem::take(&mut piece));
+                pieces.push((std::mem::take(&mut piece), std::mem::take(&mut sources)));
                 remap.fill(u32::MAX);
             }
             for &i in tri {
@@ -127,12 +137,13 @@ impl TriMesh {
                         self.uvs[i],
                         self.colors[i],
                     );
+                    sources.push(i);
                 }
                 piece.indices.push(remap[i]);
             }
         }
         if !piece.is_empty() {
-            pieces.push(piece);
+            pieces.push((piece, sources));
         }
         pieces
     }
@@ -215,35 +226,64 @@ fn lit_with(
     profile: RenderProfile,
     factors: impl Fn(Corner) -> [u32; 3],
 ) -> TriMesh {
-    use crate::light::{FACTOR_PER_ROW, PLAIN_FACTOR};
-    build_with(mesh, atlas, |corner, [r, g, b, flag], kind, shading| {
-        // `FLAT` is the constant face colour in both builds, and PODX3DFX draws `TEXTURE` as a
-        // decal: no vertex light, so no fog either.
+    build_with(mesh, atlas, |corner, color, kind, shading| {
+        let look = CornerLook::new(profile, color, kind, shading);
+        look.color(profile, || factors(corner))
+    })
+}
+
+/// How a corner takes the light, fixed by its face.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Response {
+    Lit,
+    /// The constant colour: `FLAT` in both builds; `TEXTURE` too in PODX3DFX, as a decal. No
+    /// vertex light, so no fog either.
+    Unlit,
+    /// PODMMX stipples the black flat faces.
+    Stippled,
+}
+
+/// What a corner's colour is made of besides the light: the face's colour, fill and response.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CornerLook {
+    color: Rgba,
+    kind: FillKind,
+    response: Response,
+}
+
+impl CornerLook {
+    fn new(profile: RenderProfile, color: Rgba, kind: FillKind, shading: &Shading) -> Self {
+        let [r, g, b, _] = color;
         let unlit = match profile {
             RenderProfile::Software => *shading == Shading::Flat,
             RenderProfile::Glide => matches!(shading, Shading::Texture | Shading::Flat),
         };
-
-        // PODMMX stipples the colour 0.
-        let stippled = profile == RenderProfile::Software
-            && *shading == Shading::Flat
-            && [r, g, b] == [0, 0, 0];
-        if stippled {
-            return [0, 0, 0, STIPPLE_ALPHA];
-        }
-
-        let flag = match (unlit, flag) {
-            (false, _) => flag,
-            (true, 0) => KEYED_UNLIT_ALPHA,
-            (true, _) => UNLIT_ALPHA,
+        let stippled =
+            profile == RenderProfile::Software && *shading == Shading::Flat && [r, g, b] == [0; 3];
+        let response = match (stippled, unlit) {
+            (true, _) => Response::Stippled,
+            (false, true) => Response::Unlit,
+            (false, false) => Response::Lit,
         };
-        let factors = if unlit {
-            [PLAIN_FACTOR; 3]
-        } else {
-            factors(corner)
+        Self {
+            color,
+            kind,
+            response,
+        }
+    }
+
+    /// The vertex colour on `factors()`, each channel's shading factor; unlit corners stay plain.
+    fn color(self, profile: RenderProfile, factors: impl FnOnce() -> [u32; 3]) -> Rgba {
+        use crate::light::{FACTOR_PER_ROW, PLAIN_FACTOR};
+        let [r, g, b, flag] = self.color;
+        let (flag, factors) = match (self.response, flag) {
+            (Response::Stippled, _) => return [0, 0, 0, STIPPLE_ALPHA],
+            (Response::Lit, _) => (flag, factors()),
+            (Response::Unlit, 0) => (KEYED_UNLIT_ALPHA, [PLAIN_FACTOR; 3]),
+            (Response::Unlit, _) => (UNLIT_ALPHA, [PLAIN_FACTOR; 3]),
         };
         let halve = |c: u32| c.div_ceil(2) as u8;
-        match kind {
+        match self.kind {
             FillKind::Texture => {
                 // `row / 64` per channel, rounded: the shader doubles it.
                 let [r, g, b] = factors.map(|f| ((255 * f + PLAIN_FACTOR) / 256) as u8);
@@ -264,7 +304,88 @@ fn lit_with(
                 [halve(r), halve(g), halve(b), flag]
             }
         }
-    })
+    }
+}
+
+/// The corners of a game object (object type 4: decorations, animated objects), whose light the
+/// game computes at every draw: a highlight that follows the view ([`ObjectLight::highlight`])
+/// on top of a fixed part, the light sources. Parallel to its [`TriMesh`]'s vertices.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViewLit {
+    profile: RenderProfile,
+    looks: Vec<CornerLook>,
+    fixed: Vec<i32>,
+}
+
+impl ViewLit {
+    /// No corners yet, for `profile`.
+    #[must_use]
+    pub fn new(profile: RenderProfile) -> Self {
+        Self {
+            profile,
+            looks: Vec::new(),
+            fixed: Vec::new(),
+        }
+    }
+
+    /// Appends the corners of `other`, as [`TriMesh::append`] appends its mesh.
+    pub fn append(&mut self, other: &ViewLit) {
+        self.looks.extend_from_slice(&other.looks);
+        self.fixed.extend_from_slice(&other.fixed);
+    }
+
+    /// The vertex colours of `mesh` (the mesh these corners belong to), placed by `to_world`, for
+    /// a camera looking along the unit `view`.
+    #[must_use]
+    pub fn colors(
+        &self,
+        mesh: &TriMesh,
+        to_world: Mat4,
+        light: ObjectLight,
+        view: Vec3,
+    ) -> Vec<Rgba> {
+        use crate::light::{FACTOR_PER_ROW, table_row};
+        let profile = self.profile;
+        self.looks
+            .iter()
+            .zip(&self.fixed)
+            .zip(&mesh.normals)
+            .map(|((look, &fixed), &normal)| {
+                look.color(profile, || {
+                    let normal = to_world.transform_vector3(normal).normalize_or_zero();
+                    [FACTOR_PER_ROW * table_row(light.highlight(normal, view) + fixed); 3]
+                })
+            })
+            .collect()
+    }
+}
+
+/// Converts a game object like [`build_lit_mesh`], placed by `to_world`, with its corners for
+/// [`ViewLit::colors`]: `fixed(corner)` is the light that does not follow the view. The mesh's
+/// own colours take the light without a view (`ObjectLight::index`), as the viewers show it.
+pub fn build_view_lit_mesh(
+    mesh: &Mesh,
+    atlas: &TextureAtlas,
+    profile: RenderProfile,
+    light: ObjectLight,
+    to_world: Mat4,
+    fixed: impl Fn(Corner) -> i32,
+) -> (TriMesh, ViewLit) {
+    use crate::light::{FACTOR_PER_ROW, table_row};
+    let mut lit = ViewLit::new(profile);
+    let tri = build_with(mesh, atlas, |corner, color, kind, shading| {
+        let look = CornerLook::new(profile, color, kind, shading);
+        let corner_fixed = fixed(corner);
+        lit.looks.push(look);
+        lit.fixed.push(corner_fixed);
+        look.color(profile, || {
+            let normal = to_world
+                .transform_vector3(corner.normal)
+                .normalize_or_zero();
+            [FACTOR_PER_ROW * table_row(light.index(normal) + corner_fixed); 3]
+        })
+    });
+    (tri, lit)
 }
 
 /// Converts the mirror faces of a sector for the 3dfx blend: the corner colour is its light
@@ -302,7 +423,7 @@ pub fn build_shadow_mesh(mesh: &Mesh, atlas: &TextureAtlas) -> TriMesh {
 fn build_with(
     mesh: &Mesh,
     atlas: &TextureAtlas,
-    color_of: impl Fn(Corner, Rgba, FillKind, &Shading) -> Rgba,
+    mut color_of: impl FnMut(Corner, Rgba, FillKind, &Shading) -> Rgba,
 ) -> TriMesh {
     const WHITE: Rgba = [255, 255, 255, 255];
     let mut out = TriMesh::default();
@@ -617,5 +738,52 @@ mod tests {
         assert!(lo.abs_diff_eq(Vec3::new(0.0, 1.0, -1.0), 1e-6));
         assert!(hi.abs_diff_eq(Vec3::new(1.0, 1.0, 0.0), 1e-6));
         assert_eq!(TriMesh::default().bounds(Mat4::IDENTITY), None);
+    }
+
+    /// A Gouraud copy of [`square`], lit by the light.
+    fn lit_square() -> Mesh {
+        let mut mesh = square(1.0, [0, 1, 2, 3]);
+        mesh.faces[0].shading = Shading::Gouraud;
+        mesh
+    }
+
+    /// An object's corners follow the view: looking down on a floor under a light from above
+    /// mirrors the light into the eye, looking along it does not.
+    #[test]
+    fn an_objects_light_follows_the_view() {
+        const FIXED: i32 = 1000;
+        let atlas = TextureAtlas::from_chapter(None);
+        let light = crate::light::ObjectLight::typical();
+        let mesh = lit_square();
+        for profile in [RenderProfile::Software, RenderProfile::Glide] {
+            let (tri, lit) =
+                build_view_lit_mesh(&mesh, &atlas, profile, light, Mat4::IDENTITY, |_| FIXED);
+            let colors = [Vec3::NEG_Y, Vec3::X].map(|view| {
+                let expected = build_lit_mesh(&mesh, &atlas, profile, |corner| {
+                    light.highlight(corner.normal, view) + FIXED
+                });
+                let colors = lit.colors(&tri, Mat4::IDENTITY, light, view);
+                assert_eq!(colors, expected.colors, "{profile:?}");
+                colors
+            });
+            assert_ne!(colors[0], colors[1], "{profile:?}");
+        }
+    }
+
+    /// Each piece of a split mesh names its vertices' sources, so colours follow them.
+    #[test]
+    fn a_split_names_its_sources() {
+        let atlas = TextureAtlas::from_chapter(None);
+        let mut tri = build_mesh(&square(1.0, [0, 1, 2, 3]), &atlas);
+        let other = build_mesh(&square(-1.0, [0, 1, 2, 3]), &atlas);
+        tri.append(&other, Mat4::from_translation(Vec3::X));
+        let pieces = tri.split_with_sources(4);
+        assert_eq!(pieces.len(), 2);
+        for (piece, sources) in &pieces {
+            assert_eq!(piece.vertex_count(), sources.len());
+            for (k, &source) in sources.iter().enumerate() {
+                assert_eq!(piece.positions[k], tri.positions[source]);
+            }
+        }
     }
 }

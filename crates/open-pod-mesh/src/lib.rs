@@ -36,8 +36,8 @@ pub use markers::{MarkerKind, MarkerSet, StartPose, TrackMarkers};
 pub use track::{LayerKind, MovableObject, TrackLayer, TrackScene};
 pub use trails::{trail_mesh, trail_positions, trail_white};
 pub use trimesh::{
-    Corner, KEYED_UNLIT_ALPHA, STIPPLE_ALPHA, TriMesh, UNLIT_ALPHA, build_lit_mesh, build_mesh,
-    build_mirror_mesh, build_shadow_mesh, build_tinted_mesh,
+    Corner, KEYED_UNLIT_ALPHA, STIPPLE_ALPHA, TriMesh, UNLIT_ALPHA, ViewLit, build_lit_mesh,
+    build_mesh, build_mirror_mesh, build_shadow_mesh, build_tinted_mesh, build_view_lit_mesh,
 };
 pub use vehicle::{BodyDamage, Chrome, Detail, PartKind, SceneOptions, ScenePart, VehicleScene};
 pub use vehicle_pose::{CarPose, CarRig, ShadowPose, WheelPose};

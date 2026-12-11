@@ -626,7 +626,6 @@ impl RaceLoop {
                 speakers.music(music);
             }
         }
-        graphics.light_cars(&self.session);
         graphics.update_trails(&self.session);
         self.hud.update(&mut self.session, frame_micros);
         graphics.rear.step(frame_micros as f32 / MICROS_PER_SECOND);

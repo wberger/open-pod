@@ -11,7 +11,9 @@ use crate::light::{self, ObjectLight, RenderProfile};
 use crate::light_source::{self, LightSource};
 use crate::sky::SkyView;
 use crate::wrong_way::{SignLight, SignPart, SignTiming, WrongWaySign};
-use crate::{TextureAtlas, TriMesh, build_lit_mesh, build_mirror_mesh, coords};
+use crate::{
+    TextureAtlas, TriMesh, ViewLit, build_lit_mesh, build_mirror_mesh, build_view_lit_mesh, coords,
+};
 
 /// What a [`TrackLayer`] contains, for toggling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -35,6 +37,8 @@ pub struct TrackLayer {
     pub sector: usize,
     /// The triangles, with the game's light baked into the vertex colours.
     pub mesh: TriMesh,
+    /// Decorations: their corners, relit as the view moves.
+    pub lit: Option<ViewLit>,
 }
 
 /// Raw colour of the 3dfx build's flat stand-in faces.
@@ -56,6 +60,8 @@ pub struct MovableObject {
     pub atlas: usize,
     /// The model in its own frame.
     pub mesh: TriMesh,
+    /// Its corners, relit as the view moves.
+    pub lit: ViewLit,
     /// Where the track places it.
     pub placed: Mat4,
 }
@@ -84,6 +90,8 @@ pub struct TrackScene {
     pub sky: SkyView,
     /// The race's far plane ([`crate::light::draw_distance`]).
     pub draw_distance: f32,
+    /// The light of the objects ([`ViewLit::colors`]).
+    pub object_light: ObjectLight,
     /// Per sector, the sectors visible from it.
     visibility: Vec<Vec<usize>>,
 }
@@ -108,9 +116,10 @@ impl TrackScene {
                 for (list, placements) in env.placements.iter().enumerate().skip(MOVABLE_LIST + 1) {
                     let lights = sector_lights.for_list(list);
                     let mut mesh = TriMesh::default();
+                    let mut lit = ViewLit::new(profile);
                     for placement in placements.iter().filter(|p| p.descriptor == d) {
                         let transform = coords::decoration(placement.position, placement.rotation);
-                        let instance = build_object_mesh(
+                        let (instance, instance_lit) = build_object_mesh(
                             &descriptor.decor.mesh,
                             &atlas,
                             transform,
@@ -119,6 +128,7 @@ impl TrackScene {
                             profile,
                         );
                         mesh.append(&instance, transform);
+                        lit.append(&instance_lit);
                     }
                     if !mesh.is_empty() {
                         layers.push(TrackLayer {
@@ -126,6 +136,7 @@ impl TrackScene {
                             atlas: atlases.len(),
                             sector: list - 1,
                             mesh,
+                            lit: Some(lit),
                         });
                     }
                 }
@@ -141,16 +152,18 @@ impl TrackScene {
                 .map(|placement| {
                     let atlas = first_atlas + placement.descriptor;
                     let placed = coords::decoration(placement.position, placement.rotation);
+                    let (mesh, lit) = build_object_mesh(
+                        &env.descriptors[placement.descriptor].decor.mesh,
+                        &atlases[atlas],
+                        placed,
+                        object_light,
+                        &sector_lights.for_list(MOVABLE_LIST),
+                        profile,
+                    );
                     MovableObject {
                         atlas,
-                        mesh: build_object_mesh(
-                            &env.descriptors[placement.descriptor].decor.mesh,
-                            &atlases[atlas],
-                            placed,
-                            object_light,
-                            &sector_lights.for_list(MOVABLE_LIST),
-                            profile,
-                        ),
+                        mesh,
+                        lit,
                         placed,
                     }
                 })
@@ -187,6 +200,7 @@ impl TrackScene {
             wrong_way,
             sky: SkyView::from_track(track),
             draw_distance: crate::light::draw_distance(profile, &track.world),
+            object_light,
             visibility: track.visibility.clone(),
         }
     }
@@ -270,6 +284,7 @@ fn build_route_layers(
                     atlas: 0,
                     sector: s,
                     mesh: build_mirror_sector_mesh(track, s, &mirror, atlas),
+                    lit: None,
                 });
             }
             mesh.faces.retain(|f| !f.is_mirror());
@@ -281,6 +296,7 @@ fn build_route_layers(
                 atlas: 0,
                 sector: s,
                 mesh: road,
+                lit: None,
             });
         }
     }
@@ -317,8 +333,9 @@ fn build_mirror_sector_mesh(
     })
 }
 
-/// An object placed with `transform`: ambient + directional + light sources, per vertex in its
-/// placed position and orientation.
+/// An object placed with `transform`: ambient + highlight + light sources, per vertex in its
+/// placed position and orientation. The light sources stay; the highlight follows the view
+/// ([`ViewLit`]).
 fn build_object_mesh(
     mesh: &Mesh,
     atlas: &TextureAtlas,
@@ -326,13 +343,9 @@ fn build_object_mesh(
     object_light: ObjectLight,
     lights: &[LightSource],
     profile: RenderProfile,
-) -> TriMesh {
-    build_lit_mesh(mesh, atlas, profile, |corner| {
-        let normal = transform
-            .transform_vector3(corner.normal)
-            .normalize_or_zero();
-        let point = transform.transform_point3(corner.position);
-        object_light.index(normal) + light_source::sum_at(lights, point)
+) -> (TriMesh, ViewLit) {
+    build_view_lit_mesh(mesh, atlas, profile, object_light, transform, |corner| {
+        light_source::sum_at(lights, transform.transform_point3(corner.position))
     })
 }
 
@@ -395,10 +408,11 @@ fn build_animated_objects(
             lights: &lights,
             profile,
         };
-        for part in file_parts(file, chapters, base, frames, &light) {
+        for (part, lit) in file_parts(file, chapters, base, frames, &light) {
             out.push(AnimatedObject {
                 atlas: part.atlas,
                 mesh: part.mesh,
+                lit,
                 poses: part.poses,
                 placement: number,
                 // List 0 is global, list `1 + s` sector `s`.
@@ -425,7 +439,7 @@ fn file_parts(
     base: (FixedVec3, FixedMat3),
     frames: usize,
     light: &PartLight<'_>,
-) -> Vec<SignPart> {
+) -> Vec<(SignPart, ViewLit)> {
     let mut out = Vec::new();
     for track in &file.tracks {
         // A part naming a chapter the track lacks gets flat white faces, as in the 3dfx build. Only
@@ -461,7 +475,7 @@ fn file_parts(
                 white = flat_white(object);
                 (ROUTE_ATLAS, &white)
             };
-            let mesh = build_object_mesh(
+            let (mesh, lit) = build_object_mesh(
                 object,
                 &light.atlases[atlas],
                 rest,
@@ -469,7 +483,7 @@ fn file_parts(
                 light.lights,
                 light.profile,
             );
-            out.push(SignPart { atlas, mesh, poses });
+            out.push((SignPart { atlas, mesh, poses }, lit));
         }
     }
     out
@@ -498,7 +512,10 @@ fn build_wrong_way_sign(
     };
     let base = (FixedVec3::ZERO, placement.rotation);
     Some(WrongWaySign {
-        parts: file_parts(&triangles_first(file), chapters, base, frames, light),
+        parts: file_parts(&triangles_first(file), chapters, base, frames, light)
+            .into_iter()
+            .map(|(part, _)| part)
+            .collect(),
         timing,
         light: SignLight {
             object: light.object_light,

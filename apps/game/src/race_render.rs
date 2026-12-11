@@ -48,8 +48,8 @@ pub(crate) struct Graphics<'a> {
     trails_tick: Option<u32>,
     lighting: CarLighting,
     profile: RenderProfile,
-    /// The tick the cars were last lit for.
-    lit_tick: Option<u32>,
+    /// The tick and the human whose view the cars were last lit for.
+    lit_for: Option<(u32, usize)>,
     /// By human, the sector their view was last drawn from; kept while the car is in none.
     viewed: Vec<Option<usize>>,
     /// How two humans' views share the screen.
@@ -294,27 +294,27 @@ impl<'a> Graphics<'a> {
             trails_tick: None,
             lighting: CarLighting::new(track),
             profile,
-            lit_tick: None,
+            lit_for: None,
             split,
             animations: AnimationPlayer::new(track),
             clock_seconds: 0.0,
         })
     }
 
-    /// Lights the cars for the newest tick: the game does it per vertex as they move. The
-    /// light of a tick is drawn until the next, which is too small a step to blend. Player 1's
-    /// view lights every car.
-    pub(crate) fn light_cars(&mut self, session: &Session) {
-        if self.lit_tick == Some(session.ticks) {
+    /// Lights the cars for the newest tick, seen by `human`: the game does it per vertex as they
+    /// move, for each view. The light of a tick is drawn until the next, which is too small a
+    /// step to blend.
+    fn light_cars(&mut self, session: &Session, human: usize) {
+        if self.lit_for == Some((session.ticks, human)) {
             return;
         }
-        self.lit_tick = Some(session.ticks);
+        self.lit_for = Some((session.ticks, human));
         let headlights = self.headlights.burning(session.latest_poses());
         let light = SceneLight {
             headlights: &headlights,
             lighting: &self.lighting,
             profile: self.profile,
-            view: from_pod_f32(session.latest_view_forward(session.views[0])),
+            view: from_pod_f32(session.latest_view_forward(human)),
         };
         for (human, graphics) in self.humans.iter_mut().enumerate() {
             graphics.light(
@@ -473,6 +473,10 @@ impl<'a> Graphics<'a> {
         let mut d = rl.begin_drawing(thread);
         d.clear_background(clear);
         for (k, (shot, &human)) in shots.iter().zip(&session.views).enumerate() {
+            // Cars and objects in this view's light (their highlight follows its camera).
+            self.light_cars(session, human);
+            let forward = from_pod_f32(session.latest_view_forward(human));
+            self.track.relight(&self.scene, forward);
             self.draw_view(
                 &mut d,
                 session,
