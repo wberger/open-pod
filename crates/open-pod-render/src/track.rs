@@ -305,7 +305,8 @@ impl GpuTrack {
         };
         shader.set_shader_value(locations.fog_start, light::FOG_START);
         // Light index per unit → `s` per unit (`s` = 1 at the plain colour, index 0x2000).
-        shader.set_shader_value(locations.fog_rate, light::FOG_RATE / light::PLAIN_LIGHT);
+        let fog_rate = light::fog_rate(profile) / light::PLAIN_LIGHT;
+        shader.set_shader_value(locations.fog_rate, fog_rate);
         shader.set_shader_value(locations.draw_distance, scene.draw_distance);
         shader.set_shader_value(locations.game_view, 0i32);
         let glide = shader.get_shader_location("glide");
@@ -537,12 +538,12 @@ fn load_mirror_shader(
     let distance = shader.get_shader_location("drawDistance");
     let alpha = shader.get_shader_location("alpha");
     shader.set_shader_value(game_view, 0i32);
-    // The fog in light index units, as the game adds it to the vertex light.
+    // The fog in light index units: none, as the 3dfx build has none.
     let fog_start = shader.get_shader_location("fogStart");
     let fog_rate = shader.get_shader_location("fogRate");
     let light_step = shader.get_shader_location("lightStep");
     shader.set_shader_value(fog_start, light::FOG_START);
-    shader.set_shader_value(fog_rate, light::FOG_RATE);
+    shader.set_shader_value(fog_rate, light::fog_rate(RenderProfile::Glide));
     shader.set_shader_value(light_step, light::MIRROR_LIGHT_STEP as f32);
     shader.set_shader_value(distance, draw_distance);
     shader.set_shader_value(alpha, light::MIRROR_ALPHA);

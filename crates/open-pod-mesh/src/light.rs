@@ -13,7 +13,7 @@
 //! **Fog in races.** The race set-up (after the track is loaded) overwrites the track file's fog
 //! values: the start becomes the far clip plane minus 10 and the rate −255, so geometry darkens
 //! over its last 10 units before the far plane (418) cuts it off. The per-vertex term is
-//! `((z − start) · rate) >> 16`, i.e. `rate` per unit of view depth.
+//! `((z − start) · rate) >> 16`, i.e. `rate` per unit of view depth. Only PODMMX adds it.
 
 use glam::Vec3;
 use open_pod_formats::track::{TrackLighting, World};
@@ -49,6 +49,15 @@ const PANORAMA_DRAW_DISTANCE: f32 = 800.0;
 pub const FOG_START: f32 = DRAW_DISTANCE - 10.0;
 /// Fog rate in races: light index per unit of view depth beyond the start.
 pub const FOG_RATE: f32 = -255.0;
+
+/// The race fog's rate in a look: PODX3DFX passes it to its vertex light, which never reads it, so
+/// only PODMMX fogs.
+pub fn fog_rate(profile: RenderProfile) -> f32 {
+    match profile {
+        RenderProfile::Software => FOG_RATE,
+        RenderProfile::Glide => 0.0,
+    }
+}
 
 /// The far plane of a race on the track: PODX3DFX draws the panorama first and leaves the far plane
 /// at 800, so the track beyond the fog shows black up to there; PODMMX restores it.
@@ -319,6 +328,13 @@ mod tests {
             DRAW_DISTANCE
         );
         assert_eq!(FOG_START, DRAW_DISTANCE - 10.0);
+    }
+
+    /// PODX3DFX passes the race fog to its vertex light, which never reads it.
+    #[test]
+    fn only_the_software_look_is_fogged() {
+        assert_eq!(fog_rate(RenderProfile::Software), FOG_RATE);
+        assert_eq!(fog_rate(RenderProfile::Glide), 0.0);
     }
 
     /// PODMMX's rows: the player blue, red racer 3, yellow racer 2 at level 1; level 0 plain.
