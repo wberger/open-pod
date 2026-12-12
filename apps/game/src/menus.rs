@@ -1195,7 +1195,7 @@ fn catalog<S: AssetSource>(data: &GameData<S>) -> Result<(Catalog, Vec<CarListEn
             .into_iter()
             .map(|car| car.file)
             .collect(),
-        edition: data.edition(),
+        features: data.features()?,
     };
     Ok((catalog, race.into_iter().chain(bonus).collect()))
 }

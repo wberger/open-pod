@@ -633,6 +633,11 @@ impl FrontEnd {
         if let Some(init) = self.menus[place].init {
             self.run(Function(init));
         }
+        // The release's own states over the init's.
+        let options = &mut self.menus[place].options;
+        for patch in self.catalog.features.patches_of(id) {
+            options[patch.option].state = patch.state.value();
+        }
         let states = self.menus[place].options.iter().map(|option| option.state);
         self.focus = crate::handlers::first_focus(id, states);
         // A list being made starts on Back.

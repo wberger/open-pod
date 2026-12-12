@@ -7,6 +7,7 @@
 //! [`GameData`] is the facade that knows where each asset type lives.
 
 mod error;
+mod features;
 mod game_data;
 mod ghosts;
 mod glyph_stripes;
@@ -17,6 +18,7 @@ mod source;
 mod track_ref;
 
 pub use error::DataError;
+pub use features::{Features, Offer, OptionMove, OptionState, Seats, StatePatch};
 pub use game_data::{
     CarEntry, FIXED_SOUNDS, GAME_TEXTS, GameData, Language, RecordTable, SETTINGS_FILE, TrackEntry,
 };

@@ -5,7 +5,7 @@
 //! race mode ─ Time Attack ─ tracks ─ OK ─ Time Attack menu ─ GO ─ cars ─ race
 //! ```
 
-use open_pod_formats::Edition;
+use open_pod_data::Seats;
 use open_pod_formats::menu::OptionKind;
 use open_pod_physics::RunKind;
 
@@ -410,13 +410,13 @@ impl FrontEnd {
     }
 
     /// The kind's two-player box, both unticked: three laps box 30, ghosts box 31, free practice
-    /// and OEM none.
+    /// and one seat none.
     fn offer_two_players(&mut self, run: AttackRun) {
         let [three_laps, ghosts] = options::TWO_PLAYERS;
-        let shown = match (self.catalog.edition, run) {
-            (Edition::Oem, _) | (Edition::Retail, AttackRun::Free) => None,
-            (Edition::Retail, AttackRun::ThreeLaps) => Some(three_laps),
-            (Edition::Retail, AttackRun::Ghosts) => Some(ghosts),
+        let shown = match (self.catalog.features.seats, run) {
+            (Seats::One, _) | (Seats::Two, AttackRun::Free) => None,
+            (Seats::Two, AttackRun::ThreeLaps) => Some(three_laps),
+            (Seats::Two, AttackRun::Ghosts) => Some(ghosts),
         };
         for option in options::TWO_PLAYERS {
             let state = if shown == Some(option) {

@@ -14,8 +14,7 @@
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use open_pod_data::{DirSource, GameData, Language};
-use open_pod_formats::Edition;
+use open_pod_data::{DirSource, GameData, Language, Offer};
 use open_pod_formats::still::{Bitmap, Still};
 use open_pod_hud::OPAQUE;
 use open_pod_menu::Showing;
@@ -98,11 +97,11 @@ impl From<Intro> for open_pod_menu::Intro {
     }
 }
 
-/// The frame around the intro and the outros; OEM data, without 3dfx files, has none.
+/// The frame around the intro and the outros, if the release has it.
 fn frame(data: &GameData<DirSource>) -> Result<Option<Still>> {
-    match data.edition() {
-        Edition::Oem => Ok(None),
-        Edition::Retail => Ok(Some(data.load_still(FRAME)?)),
+    match data.features()?.film_frame {
+        Offer::Absent => Ok(None),
+        Offer::Offered => Ok(Some(data.load_still(FRAME)?)),
     }
 }
 

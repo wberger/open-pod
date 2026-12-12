@@ -3,7 +3,6 @@
 //! port has not taken over leaves its option inert, and a menu it has not taken over does not open:
 //! the front end keeps to single races and the options.
 
-use open_pod_formats::Edition;
 use open_pod_formats::car::CarSettings;
 use open_pod_formats::menu::{NO_IMAGE, OptionKind};
 use open_pod_formats::track::TrackDirection;
@@ -176,12 +175,10 @@ const MOST_OPPONENTS: u8 = 7;
 /// Every computer driver of the track's file, as many as the grid takes beside the humans.
 pub(crate) const ALL_OPPONENTS: u8 = MOST_OPPONENTS;
 
-/// Main menu: the buttons, Ubi Online among them, and a plate the init hides, except in OEM.
+/// Main menu: the buttons, Ubi Online among them, and a plate the init hides.
 mod main_menu {
     pub(super) const SELECTABLE: [usize; 6] = [0, 1, 2, ONLINE, 4, 5];
     pub(super) const ONLINE: usize = 3;
-    /// Torn out in OEM, under the plate.
-    pub(super) const MULTI_PLAYER: usize = 1;
     pub(super) const PLATE: usize = 6;
 }
 
@@ -254,10 +251,9 @@ mod setup {
 }
 
 /// The options menu (10).
-pub(crate) mod options {
+mod options {
     pub(super) const COVER: usize = 21;
-    /// Link 999's left target there, by the main loop.
-    pub(crate) const MORE: usize = 8;
+    pub(super) const MORE: usize = 8;
     pub(super) const FEWER: usize = 22;
     pub(super) const OPPONENTS: usize = 23;
     pub(super) const GRAPHICS: usize = 26;
@@ -268,8 +264,6 @@ pub(crate) mod options {
     pub(super) const SELECTABLE: [usize; 6] = [0, 1, 2, 5, 6, 7];
     /// The players' name boxes.
     pub(super) const NAMES: [usize; 2] = [17, 18];
-    /// OEM's CHANGE PLAYER NAME, numbered past the later options by the data.
-    pub(crate) const CHANGE_NAME: usize = 27;
 }
 
 /// The pause menu (32): its panel and buttons, the question and its warnings.
@@ -759,18 +753,12 @@ impl FrontEnd {
     }
 
     /// `INIT_MENU_0`: the buttons and the difficulty plate. Ubi Online, off in the original without
-    /// `Configuration`, is on: *port:* it opens POD's page. OEM's plate covers MULTI PLAYERS.
+    /// `Configuration`, is on: *port:* it opens POD's page.
     fn init_main_menu(&mut self) {
         for option in main_menu::SELECTABLE {
             self.set_state(option, SELECTABLE);
         }
-        match self.catalog.edition {
-            Edition::Oem => {
-                self.set_state(main_menu::MULTI_PLAYER, HIDDEN);
-                self.set_state(main_menu::PLATE, DISABLED);
-            }
-            Edition::Retail => self.set_state(main_menu::PLATE, HIDDEN),
-        }
+        self.set_state(main_menu::PLATE, HIDDEN);
         self.poly[DIFFICULTY_VARIABLE] = difficulty_index(self.settings.difficulty) as i32;
     }
 
@@ -1369,29 +1357,19 @@ impl FrontEnd {
         self.setups[self.turns.chooser.index()][self.car]
     }
 
-    /// `INIT_MENU_OPTIONS` without a sound card's music or a second player. OEM's has no opponent
-    /// count or graphics options; its plate covers player 2's name.
+    /// `INIT_MENU_OPTIONS` without a sound card's music or a second player.
     fn init_options(&mut self) {
         self.show_levels();
         for option in options::SELECTABLE {
             self.set_state(option, SELECTABLE);
         }
         self.init_sound_options();
-        match self.catalog.edition {
-            Edition::Oem => {
-                self.set_state(options::CHANGE_NAME, SELECTABLE);
-                self.set_state(options::NAMES[1], HIDDEN);
-                self.set_state(options::COVER, DISABLED);
-            }
-            Edition::Retail => {
-                self.set_state(options::COVER, HIDDEN);
-                self.set_state(options::MORE, SELECTABLE);
-                self.set_state(options::FEWER, SELECTABLE);
-                self.set_state(options::OPPONENTS, DISABLED);
-                self.set_state(options::GRAPHICS, SELECTABLE);
-                self.show_opponents();
-            }
-        }
+        self.set_state(options::COVER, HIDDEN);
+        self.set_state(options::MORE, SELECTABLE);
+        self.set_state(options::FEWER, SELECTABLE);
+        self.set_state(options::OPPONENTS, DISABLED);
+        self.set_state(options::GRAPHICS, SELECTABLE);
+        self.show_opponents();
         self.show_names();
     }
 
@@ -1504,12 +1482,13 @@ mod tests {
     /// OEM's main menu: MULTI PLAYERS torn out.
     #[test]
     fn oem_main_menu_has_no_multi_player() {
+        const MULTI_PLAYER: usize = 1;
         let Some(fe) = crate::navigation::tests::oem_front_end() else {
             return;
         };
         let state = |option| fe.option(option).state;
         assert_eq!(
-            (state(main_menu::MULTI_PLAYER), state(main_menu::PLATE)),
+            (state(MULTI_PLAYER), state(main_menu::PLATE)),
             (HIDDEN, DISABLED)
         );
     }
@@ -1517,6 +1496,8 @@ mod tests {
     /// OEM's options: player 2's name torn out, CHANGE PLAYER NAME for player 1.
     #[test]
     fn oem_options_have_one_player() {
+        // OEM's 8, renumbered by the adapter.
+        const CHANGE_NAME: usize = 27;
         let Some(mut fe) = crate::navigation::tests::oem_front_end() else {
             return;
         };
@@ -1524,7 +1505,7 @@ mod tests {
         let state = |fe: &FrontEnd, option| fe.option(option).state;
         assert_eq!(state(&fe, options::NAMES[1]), HIDDEN);
         assert_eq!(state(&fe, options::COVER), DISABLED);
-        assert_eq!(state(&fe, options::CHANGE_NAME), SELECTABLE);
+        assert_eq!(state(&fe, CHANGE_NAME), SELECTABLE);
         // Player 1's name box: no link leads there in OEM's file.
         assert_eq!(
             crate::navigation::tests::unreached(&mut fe),
@@ -1532,10 +1513,10 @@ mod tests {
         );
 
         // Link 999 left from OK (1): OEM's main loop sends it to CHANGE PLAYER NAME.
-        fe.focus = options::CHANGE_NAME;
+        fe.focus = CHANGE_NAME;
         fe.focus_on(1);
         fe.step(crate::front_end::Action::Left);
-        assert_eq!(fe.focus, options::CHANGE_NAME);
+        assert_eq!(fe.focus, CHANGE_NAME);
     }
 
     #[test]

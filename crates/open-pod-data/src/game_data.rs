@@ -18,7 +18,7 @@ use open_pod_formats::track::Track;
 use open_pod_formats::track_list::TrackListEntry;
 use open_pod_formats::{AssetVariant, Edition, ParseContext};
 
-use crate::{AssetSource, DataError, DirSource, oem};
+use crate::{AssetSource, DataError, DirSource, Features, oem};
 
 const CAR_DIR: &str = "BINARY/VOITURES";
 const TRACK_DIR: &str = "BINARY/CIRCUITS";
@@ -434,6 +434,14 @@ impl<S: AssetSource> GameData<S> {
         FontFile::from_file_bytes(&data).map_err(|source| DataError::Format {
             path: HUD_FONTS.to_owned(),
             source,
+        })
+    }
+
+    /// What the release offers.
+    pub fn features(&self) -> Result<Features, DataError> {
+        Ok(match self.edition {
+            Edition::Retail => Features::default(),
+            Edition::Oem => oem::features(&self.parse(MENUS, open_pod_formats::menu::parse)?),
         })
     }
 

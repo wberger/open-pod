@@ -15,6 +15,8 @@
 
 use open_pod_formats::menu::{Align, Frame, Label, Links, Menu, MenuFile, MenuOption, OptionKind};
 
+use crate::{Features, Offer, OptionMove, OptionState, Seats, StatePatch};
+
 /// No sound on activation.
 const NO_SOUND: i32 = -1;
 
@@ -94,6 +96,59 @@ const CHANGE_NAME: usize = 8;
 
 /// An option hidden state, as the menu file stores it.
 const HIDDEN: i32 = -1;
+
+/// States OEM's inits set that the later ones do not, by OEM's numbers: the plates over MULTI
+/// PLAYERS and player 2's name, CHANGE PLAYER NAME.
+const INIT_STATES: &[(i32, usize, OptionState)] = &[
+    (0, 1, OptionState::Hidden),
+    (0, 6, OptionState::Disabled),
+    (OPTIONS, CHANGE_NAME, OptionState::Selectable),
+    (OPTIONS, 18, OptionState::Hidden),
+    (OPTIONS, 21, OptionState::Disabled),
+];
+
+/// What OEM offers, from its menus as read (`menus` before [`number_as_later`]).
+pub(crate) fn features(menus: &MenuFile) -> Features {
+    let mut moves = Vec::new();
+    let mut patches = Vec::new();
+    for menu in &menus.menus {
+        let id = i32::from(menu.id);
+        let Some(&(_, count)) = LATER_OPTION_COUNTS.iter().find(|&&(m, _)| m == id) else {
+            continue;
+        };
+        let renamed = RENAMED_FUNCTIONS
+            .iter()
+            .filter(|r| r.0 == id && menu.options[r.1].activate == r.2);
+        // A moved option leaves a placeholder and goes past the padding: see `move_option`.
+        for (to, &(_, from, ..)) in (count..).zip(renamed) {
+            moves.push(OptionMove { menu: id, from, to });
+        }
+        let padded = (menu.options.len()..count)
+            .chain(moves.iter().filter(|m| m.menu == id).map(|m| m.from));
+        patches.extend(padded.map(|option| StatePatch {
+            menu: id,
+            option,
+            state: OptionState::Hidden,
+        }));
+    }
+
+    let mut features = Features {
+        seats: Seats::One,
+        mirrors: Offer::Absent,
+        film_frame: Offer::Absent,
+        patches,
+        moves,
+    };
+    for &(menu, option, state) in INIT_STATES {
+        let option = features.moved(menu, option);
+        features.patches.push(StatePatch {
+            menu,
+            option,
+            state,
+        });
+    }
+    features
+}
 
 /// Gives OEM's menus the later option numbers.
 ///

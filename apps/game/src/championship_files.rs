@@ -443,7 +443,7 @@ mod tests {
                 cars: Vec::new(),
                 bonus_cars: Vec::new(),
                 factory_cars: Vec::new(),
-                edition: open_pod_formats::Edition::Retail,
+                features: open_pod_data::Features::default(),
             },
         );
         let first = &results.rows[0];

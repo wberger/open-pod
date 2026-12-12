@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Moving the focus by keys: arrows follow the options' links, Tab steps through the list.
 
-use open_pod_formats::Edition;
-
 use crate::front_end::{Action, FrontEnd, TOP_MENU};
-use crate::handlers::{OPTIONS, SELECTABLE, TRACKS, options};
+use crate::handlers::{OPTIONS, SELECTABLE, TRACKS};
 
 /// A link to the option focused before.
 const PREVIOUS_FOCUS: i16 = 999;
@@ -20,12 +18,9 @@ impl FrontEnd {
         let start = self.focus;
         let link = self.link(start, action);
         if link == PREVIOUS_FOCUS {
-            let back = previous_focus(
-                self.menu_id(),
-                action,
-                self.previous_focus,
-                self.catalog.edition,
-            );
+            let menu = self.menu_id();
+            let back = previous_focus(menu, action, self.previous_focus);
+            let back = self.catalog.features.moved(menu, back);
             self.focus_on(back);
             return;
         }
@@ -107,18 +102,17 @@ impl FrontEnd {
 ///          main (0)        options (10)     tracks (17)
 /// up       p ≥ 4 → 3       p ≤ 10 → 16      p ≥ 12 → 11
 /// down     p ≥ 4 → 3
-/// left     p ≥ 4 → 2       p ≥ 10 → 8 (OEM: CHANGE PLAYER NAME, numbered 27)
+/// left     p ≥ 4 → 2       p ≥ 10 → 8
 /// right    p ≥ 4 → 3
 /// ```
-fn previous_focus(menu: i32, action: Action, previous: usize, edition: Edition) -> usize {
+///
+/// The numbers are the original's: the caller follows the adapter's moves.
+fn previous_focus(menu: i32, action: Action, previous: usize) -> usize {
     match (menu, action) {
         (TOP_MENU, Action::Left) if previous >= 4 => 2,
         (TOP_MENU, _) if previous >= 4 => 3,
         (OPTIONS, Action::Up) if previous <= 10 => 16,
-        (OPTIONS, Action::Left) if previous >= 10 => match edition {
-            Edition::Oem => options::CHANGE_NAME,
-            Edition::Retail => options::MORE,
-        },
+        (OPTIONS, Action::Left) if previous >= 10 => 8,
         (TRACKS, Action::Up) if previous >= 12 => 11,
         _ => previous,
     }
@@ -160,7 +154,7 @@ pub(crate) mod tests {
 
     fn front_end_on(dir: std::path::PathBuf) -> Option<FrontEnd> {
         let data = GameData::new(DirSource::new(dir));
-        let edition = data.edition();
+        let features = data.features().ok()?;
         let menus = data.load_menus().ok()?;
         let fonts = HudFonts::new(&data.load_menu_fonts().ok()?);
         let tracks = (0..20)
@@ -212,7 +206,7 @@ pub(crate) mod tests {
                 cars,
                 bonus_cars: Vec::new(),
                 factory_cars: Vec::new(),
-                edition,
+                features,
             },
             settings,
             start,

@@ -3,8 +3,7 @@
 
 use std::path::PathBuf;
 
-use open_pod_data::Language;
-use open_pod_formats::Edition;
+use open_pod_data::{Features, Language};
 use open_pod_formats::car::CarSettings;
 use open_pod_formats::setup_slots::SetupSlots;
 use open_pod_formats::track::TrackDirection;
@@ -56,8 +55,8 @@ pub struct Catalog {
     pub bonus_cars: Vec<CarChoice>,
     /// The eight cars as shipped, by file stem (`VOIRESET.BIN`).
     pub factory_cars: Vec<String>,
-    /// The release the data comes from: OEM's menus have none of the later features.
-    pub edition: Edition,
+    /// What the data's release offers.
+    pub features: Features,
 }
 
 /// The car lists the car-swap screen left, by file stem, for the game to save.

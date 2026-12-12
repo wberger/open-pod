@@ -4,7 +4,9 @@
 //! The data is not part of the repository. These tests read it from `$OPEN_POD_OEM_DATA_DIR`,
 //! and pass with a notice when it is unset.
 
-use open_pod_data::{DirSource, GameData, Language, RecordTable};
+use open_pod_data::{
+    DirSource, GameData, Language, Offer, OptionState, RecordTable, Seats, StatePatch,
+};
 use open_pod_formats::{AssetVariant, Edition};
 
 const OEM_DATA_ENV: &str = "OPEN_POD_OEM_DATA_DIR";
@@ -88,6 +90,37 @@ fn the_menus_take_the_later_numbering() {
     assert_eq!((placeholder.state, placeholder.activate), (-1, 0));
     assert_eq!((rename.activate, rename.frame.left), (212, 53));
     assert_eq!(options[7].links.down, 27);
+}
+
+/// OEM: one seat, no mirrors or film frame; its plates over the later inits, the later options
+/// hidden, CHANGE PLAYER NAME renumbered.
+#[test]
+fn oem_offers_fewer_features() {
+    let Some(data) = oem_data() else { return };
+    let features = data.features().unwrap();
+    assert_eq!(
+        (features.seats, features.mirrors, features.film_frame),
+        (Seats::One, Offer::Absent, Offer::Absent)
+    );
+    let patch = |menu, option, state| StatePatch {
+        menu,
+        option,
+        state,
+    };
+    for expected in [
+        patch(0, 1, OptionState::Hidden),
+        patch(0, 6, OptionState::Disabled),
+        patch(10, 8, OptionState::Hidden),
+        patch(10, 18, OptionState::Hidden),
+        patch(10, 21, OptionState::Disabled),
+        patch(10, 22, OptionState::Hidden),
+        patch(10, 27, OptionState::Selectable),
+        patch(17, 59, OptionState::Hidden),
+        patch(18, 31, OptionState::Hidden),
+    ] {
+        assert!(features.patches.contains(&expected), "{expected:?}");
+    }
+    assert_eq!(features.moved(10, 8), 27);
 }
 
 #[test]

@@ -11,7 +11,7 @@
 //!  BACK (6), Escape: changes dropped     OK (7): kept, for the game to save
 //! ```
 
-use open_pod_formats::Edition;
+use open_pod_data::Seats;
 use open_pod_formats::menu::{Align, Frame, Label, Links, MenuOption, OptionKind};
 use open_pod_input::{Action, Bindings, Player, Source};
 
@@ -269,11 +269,10 @@ impl FrontEnd {
         for option in options::ROWS {
             self.set_state(option, SHOWN);
         }
-        match self.catalog.edition {
-            // No player 2.
-            Edition::Oem => self.set_state(options::PLAYER, HIDDEN),
+        match self.catalog.features.seats {
+            Seats::One => self.set_state(options::PLAYER, HIDDEN),
             // Around: Accelerate up to the player button, Back left to it.
-            Edition::Retail => {
+            Seats::Two => {
                 self.option_mut(options::ACTIONS[0]).links.up = options::PLAYER as i16;
                 self.option_mut(options::ACTIONS[5]).links.down = options::PLAYER as i16;
                 self.option_mut(options::BACK).links.left = options::PLAYER as i16;
