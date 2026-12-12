@@ -2,7 +2,6 @@
 use std::io;
 use std::path::PathBuf;
 
-use open_pod_formats::AssetVariant;
 use open_pod_formats::car::Car;
 use open_pod_formats::car_list::CarListEntry;
 use open_pod_formats::championship_save::ChampionshipSave;
@@ -17,8 +16,9 @@ use open_pod_formats::sound::SoundBank;
 use open_pod_formats::still::{CreditPage, Still};
 use open_pod_formats::track::Track;
 use open_pod_formats::track_list::TrackListEntry;
+use open_pod_formats::{AssetVariant, Edition, ParseContext};
 
-use crate::{AssetSource, DataError, DirSource};
+use crate::{AssetSource, DataError, DirSource, oem};
 
 const CAR_DIR: &str = "BINARY/VOITURES";
 const TRACK_DIR: &str = "BINARY/CIRCUITS";
@@ -147,12 +147,15 @@ pub enum RecordTable {
 }
 
 impl RecordTable {
-    const fn extension(self) -> &'static str {
-        match self {
-            Self::TimeAttack => "BRT",
-            Self::Easy => "BRE",
-            Self::Normal => "BRM",
-            Self::Hard => "BRH",
+    /// OEM keeps one race table for every difficulty.
+    const fn extension(self, edition: Edition) -> &'static str {
+        match (edition, self) {
+            (Edition::Retail, Self::TimeAttack) => "BRT",
+            (Edition::Retail, Self::Easy) => "BRE",
+            (Edition::Retail, Self::Normal) => "BRM",
+            (Edition::Retail, Self::Hard) => "BRH",
+            (Edition::Oem, Self::TimeAttack) => "BR1",
+            (Edition::Oem, Self::Easy | Self::Normal | Self::Hard) => "BR2",
         }
     }
 }
@@ -214,6 +217,7 @@ impl TrackEntry {
 pub struct GameData<S> {
     source: S,
     saves: Option<DirSource>,
+    edition: Edition,
 }
 
 /// Without a save folder nothing was saved, and nothing can be.
@@ -235,10 +239,25 @@ impl AssetSource for NoSaves {
 impl<S: AssetSource> GameData<S> {
     /// Wraps an asset source; without a save folder.
     pub fn new(source: S) -> Self {
+        // The track list's layout tells the edition; without one, the later formats.
+        let edition = source.read(TRACK_LIST).map_or(Edition::Retail, |bytes| {
+            open_pod_formats::track_list::edition(&bytes)
+        });
         Self {
             source,
             saves: None,
+            edition,
         }
+    }
+
+    /// How to parse a file of a variant: in the data's edition.
+    fn context(&self, variant: AssetVariant) -> ParseContext {
+        ParseContext::new(variant).with_edition(self.edition)
+    }
+
+    /// The release the data comes from.
+    pub fn edition(&self) -> Edition {
+        self.edition
     }
 
     /// The folder the game saves to.
@@ -322,7 +341,7 @@ impl<S: AssetSource> GameData<S> {
         let path = entry.path();
         let bytes = self.read(&path)?;
         log::debug!("parsing {path} ({} bytes)", bytes.len());
-        Track::from_file_bytes(&bytes, entry.variant)
+        Track::from_file_bytes(&bytes, self.context(entry.variant))
             .map_err(|source| DataError::Format { path, source })
     }
 
@@ -377,7 +396,7 @@ impl<S: AssetSource> GameData<S> {
         let path = entry.path();
         let bytes = self.read(&path)?;
         log::debug!("parsing {path} ({} bytes)", bytes.len());
-        Car::from_file_bytes(&bytes, entry.variant)
+        Car::from_file_bytes(&bytes, self.context(entry.variant))
             .map_err(|source| DataError::Format { path, source })
     }
 
@@ -433,7 +452,9 @@ impl<S: AssetSource> GameData<S> {
 
     /// The tracks of the menus, `CIRCUITS.BIN`, in their order.
     pub fn track_list(&self) -> Result<Vec<TrackListEntry>, DataError> {
-        self.parse(TRACK_LIST, open_pod_formats::track_list::parse)
+        self.parse(TRACK_LIST, |bytes| {
+            open_pod_formats::track_list::parse(bytes, self.edition)
+        })
     }
 
     /// The eight cars of the menus, `VOITURES.BIN`, in slot order: as saved, else as shipped.
@@ -603,14 +624,30 @@ impl<S: AssetSource> GameData<S> {
         menu: i32,
     ) -> Result<Option<Vec<Picture>>, DataError> {
         let language = self.available_language(language);
-        self.pictures(&format!(
-            "{PICTURE_DIR}/{}/{menu}.{PICTURE_EXTENSION}",
-            language.folder()
-        ))
+        let screen = |file: &str| {
+            self.pictures(&format!(
+                "{PICTURE_DIR}/{}/{file}.{PICTURE_EXTENSION}",
+                language.folder()
+            ))
+        };
+        match self.edition {
+            Edition::Retail => screen(&menu.to_string()),
+            Edition::Oem => {
+                let mut screens = Vec::new();
+                for file in oem::screen_files(menu) {
+                    screens.extend(screen(file)?);
+                }
+                Ok(merge(screens))
+            }
+        }
     }
 
     /// The preview pictures of a track or car, by file stem; `None` if it has none.
     pub fn load_preview(&self, name: &str) -> Result<Option<Vec<Picture>>, DataError> {
+        let name = match self.edition {
+            Edition::Retail => name,
+            Edition::Oem => oem::preview_file(name),
+        };
         self.pictures(&format!("{PICTURE_DIR}/{name}.{PICTURE_EXTENSION}"))
     }
 
@@ -625,7 +662,7 @@ impl<S: AssetSource> GameData<S> {
                 });
             }
         };
-        open_pod_formats::picture::parse(&data)
+        open_pod_formats::picture::parse(&data, self.edition)
             .map(Some)
             .map_err(|source| DataError::Format {
                 path: path.to_owned(),
@@ -690,7 +727,7 @@ impl<S: AssetSource> GameData<S> {
         track: &str,
         table: RecordTable,
     ) -> Result<Option<Records>, DataError> {
-        let path = records_path(track, table);
+        let path = records_path(track, table, self.edition);
         let data = match self.saves().read(&path) {
             Ok(data) => data,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -714,7 +751,7 @@ impl<S: AssetSource> GameData<S> {
         table: RecordTable,
         records: &Records,
     ) -> Result<(), DataError> {
-        let path = records_path(track, table);
+        let path = records_path(track, table, self.edition);
         self.saves()
             .write(&path, &records.to_file_bytes())
             .map_err(|source| DataError::Io { path, source })
@@ -726,6 +763,18 @@ impl<S: AssetSource> GameData<S> {
             source,
         })
     }
+}
+
+/// Picture files laid over each other: a later picture replaces an earlier one of its id.
+/// `None` if there are no files.
+fn merge(screens: Vec<Vec<Picture>>) -> Option<Vec<Picture>> {
+    let mut screens = screens.into_iter();
+    let mut merged = screens.next()?;
+    for screen in screens {
+        merged.retain(|picture| screen.iter().all(|over| over.id != picture.id));
+        merged.extend(screen);
+    }
+    Some(merged)
 }
 
 impl GameData<DirSource> {
@@ -748,8 +797,8 @@ impl GameData<DirSource> {
 }
 
 /// A track's records: `RECORDS/BELTANE.BRT`, in `DATA` as shipped and in the save folder.
-fn records_path(track: &str, table: RecordTable) -> String {
-    format!("{RECORDS_DIR}/{track}.{}", table.extension())
+fn records_path(track: &str, table: RecordTable, edition: Edition) -> String {
+    format!("{RECORDS_DIR}/{track}.{}", table.extension(edition))
 }
 
 /// The setups' file: the car's file name in lower case, as the car list stores it.
@@ -789,6 +838,84 @@ mod tests {
         assert_eq!(Language::from_locale("IT"), Some(Language::Italian));
         assert_eq!(Language::from_locale("ja-JP"), None);
         assert_eq!(Language::from_locale("C"), None);
+    }
+
+    /// An OEM track list: CANYON, 4 laps, then zero records up to 32.
+    fn oem_track_list() -> Vec<u8> {
+        const XOR: u8 = 0x50;
+        const RECORD: usize = 0x80;
+        let mut plain = [0; RECORD];
+        plain[0x14..0x1A].copy_from_slice(b"Canyon");
+        plain[0x70] = 1;
+        plain[0x78] = 4;
+        let mut bytes = 1u32.to_le_bytes().to_vec();
+        bytes.extend(plain.map(|b| b ^ XOR));
+        bytes.extend([XOR; RECORD * 31]);
+        bytes
+    }
+
+    /// An OEM picture file: 1×1 pictures of the given ids and colours.
+    fn oem_pictures(pictures: &[(u16, u16)]) -> Vec<u8> {
+        let count = i32::try_from(pictures.len()).unwrap();
+        let mut w = open_pod_pbdf::Writer::new();
+        w.i32(count).i32(count * 2);
+        for (k, &(id, _)) in (0..).zip(pictures) {
+            w.u16(1).u16(1).u16(id).u16(0).i32(k * 2);
+        }
+        for &(_, color) in pictures {
+            w.u16(color);
+        }
+        w.into_bytes()
+    }
+
+    #[test]
+    fn an_oem_screen_lays_its_bloc_and_background_over_the_menus() {
+        const RED: u16 = 0x7C00;
+        const GREEN: u16 = 0x03E0;
+        const BLUE: u16 = 0x001F;
+        let mut source = crate::MemorySource::new();
+        source.insert(TRACK_LIST, oem_track_list());
+        let screen = |name: &str| format!("{PICTURE_DIR}/ENGLISH/{name}.{PICTURE_EXTENSION}");
+        source.insert(&screen("MENUS"), oem_pictures(&[(0, RED), (5, RED)]));
+        source.insert(&screen("OPTIO"), oem_pictures(&[(5, GREEN)]));
+        source.insert(&screen("FMTMCK"), oem_pictures(&[(7, BLUE)]));
+        source.insert(
+            &format!("{PICTURE_DIR}/PRGS.{PICTURE_EXTENSION}"),
+            oem_pictures(&[(0, BLUE)]),
+        );
+        let data = GameData::new(source);
+
+        let colors = |menu| {
+            let pictures = data
+                .load_menu_screen(Language::English, menu)
+                .unwrap()
+                .unwrap();
+            let mut colors: Vec<_> = pictures.iter().map(|p| (p.id, p.pixels[0])).collect();
+            colors.sort_unstable();
+            colors
+        };
+        let [red, green, blue] = [[255, 0, 0], [0, 255, 0], [0, 0, 255]];
+        // The options screen: its own picture 5 wins.
+        assert_eq!(colors(10), [(0, red), (5, green)]);
+        // Time Attack's choice: the menus with its background.
+        assert_eq!(colors(18), [(0, red), (5, red), (7, blue)]);
+
+        let loading = data.load_preview("62").unwrap().unwrap();
+        assert_eq!(loading[0].pixels[0], blue);
+    }
+
+    #[test]
+    fn the_track_list_tells_the_edition() {
+        let mut source = crate::MemorySource::new();
+        source.insert(TRACK_LIST, oem_track_list());
+        let data = GameData::new(source);
+
+        assert_eq!(data.edition(), Edition::Oem);
+        let tracks = data.track_list().unwrap();
+        assert_eq!((tracks[0].file.as_str(), tracks[0].laps), ("CANYON", 4));
+
+        let retail = GameData::new(crate::MemorySource::new());
+        assert_eq!(retail.edition(), Edition::Retail);
     }
 
     fn network_data() -> crate::MemorySource {
@@ -944,6 +1071,32 @@ mod tests {
         assert_eq!(data.race_car_list().unwrap(), [gamma]);
         assert_eq!(data.bonus_car_list().unwrap(), []);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// OEM keeps Time Attack's records in `.BR1` and one race table for every difficulty in
+    /// `.BR2`.
+    #[test]
+    fn oem_records_have_two_tables() {
+        let second = open_pod_math::Fixed::from_int;
+        let table = |name: &str| {
+            let mut records = Records::default();
+            records.insert_lap(name, second(60), &[second(30), second(30)]);
+            records
+        };
+        let mut source = crate::MemorySource::new();
+        source.insert(TRACK_LIST, oem_track_list());
+        source.insert("RECORDS/CANYON.BR1", table("Attack").to_file_bytes());
+        source.insert("RECORDS/CANYON.BR2", table("Race").to_file_bytes());
+        let data = GameData::new(source);
+
+        let holder = |table| {
+            let records = data.load_records("CANYON", table).unwrap().unwrap();
+            records.laps[0].name.clone()
+        };
+        assert_eq!(holder(RecordTable::TimeAttack), "Attack");
+        for table in [RecordTable::Easy, RecordTable::Normal, RecordTable::Hard] {
+            assert_eq!(holder(table), "Race");
+        }
     }
 
     /// Records are read as shipped until the game saves them; then as saved.

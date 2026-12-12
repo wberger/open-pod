@@ -4,8 +4,8 @@
 use open_pod_math::{Fixed, FixedVec3};
 use open_pod_pbdf::{BlockSize, PbdfBuilder, Writer};
 
-use crate::AssetVariant;
 use crate::car::{CAR_BLOCK_SIZE, CAR_KEY, CAR_PARAMS_SIZE};
+use crate::{AssetVariant, Edition, ParseContext};
 
 pub(crate) fn chapter(variant: AssetVariant, page_size: usize, pages: usize) -> Vec<u8> {
     let mut w = Writer::new();
@@ -122,11 +122,25 @@ fn write_decor(w: &mut Writer) {
 }
 
 /// A complete, encrypted car file with tiny meshes.
-pub(crate) fn car_file(variant: AssetVariant) -> Vec<u8> {
-    let mut params = [0u8; CAR_PARAMS_SIZE];
+/// OEM files keep 4 more runtime steering bytes from here, and one shadow.
+pub(crate) fn car_file(ctx: ParseContext) -> Vec<u8> {
+    const OEM_STEER_FLAGS: usize = 0x490;
+    const OEM_EXTRA: usize = 4;
+    const TRANSMISSION: usize = 0x54C;
+    const FRONT: u8 = 2;
+    let variant = ctx.variant;
+    let mut params = vec![0u8; CAR_PARAMS_SIZE];
     params[0x44B] = 6;
     let radius = Fixed::from_f32(0.5).raw().to_le_bytes();
     params[0x1B0 + 0x54..0x1B0 + 0x58].copy_from_slice(&radius);
+    params[TRANSMISSION] = FRONT;
+    let shadows = match ctx.edition {
+        Edition::Oem => {
+            params.splice(OEM_STEER_FLAGS..OEM_STEER_FLAGS, [0; OEM_EXTRA]);
+            1
+        }
+        Edition::Retail => 4,
+    };
 
     let mut w = Writer::new();
     w.pstring("testcar").bytes(&params).i32(64);
@@ -140,7 +154,7 @@ pub(crate) fn car_file(variant: AssetVariant) -> Vec<u8> {
         write_mesh(&mut w, true);
         write_prism(&mut w);
     }
-    for _ in 0..4 {
+    for _ in 0..shadows {
         write_mesh(&mut w, true);
     }
     for name in ["lod1", "lod2"] {

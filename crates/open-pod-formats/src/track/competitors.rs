@@ -35,6 +35,11 @@ pub struct Competitor {
 /// A competitor block: the drivers, empty when the block names no file.
 pub(super) fn parse(r: &mut Reader<'_>) -> Result<Vec<Competitor>> {
     let _block = r.pstring()?;
+    parse_file(r)
+}
+
+/// The drivers' file after the block name: its name, then the drivers; none when absent.
+pub(super) fn parse_file(r: &mut Reader<'_>) -> Result<Vec<Competitor>> {
     if !is_present(&r.pstring()?) {
         return Ok(Vec::new());
     }

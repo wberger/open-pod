@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Tests against the OEM edition's data (POD 1.0).
+//!
+//! The data is not part of the repository. These tests read it from `$OPEN_POD_OEM_DATA_DIR`,
+//! and pass with a notice when it is unset.
+
+use open_pod_data::{DirSource, GameData, Language, RecordTable};
+use open_pod_formats::{AssetVariant, Edition};
+
+const OEM_DATA_ENV: &str = "OPEN_POD_OEM_DATA_DIR";
+
+fn oem_data() -> Option<GameData<DirSource>> {
+    let Some(dir) = std::env::var_os(OEM_DATA_ENV) else {
+        eprintln!("{OEM_DATA_ENV} unset; skipping OEM data test");
+        return None;
+    };
+    Some(GameData::new(DirSource::new(dir)))
+}
+
+#[test]
+fn the_data_is_oem() {
+    let Some(data) = oem_data() else { return };
+    assert_eq!(data.edition(), Edition::Oem);
+    let tracks = data.track_list().unwrap();
+    let files: Vec<_> = tracks.iter().map(|t| t.file.as_str()).collect();
+    assert_eq!(files.len(), 12);
+    assert_eq!(files[..3], ["POMPEII", "CANYON", "DOWNTOWN"]);
+    assert!(tracks.iter().all(|t| t.shown && !t.mirrored));
+}
+
+#[test]
+fn every_car_loads() {
+    let Some(data) = oem_data() else { return };
+    let cars = data.cars(AssetVariant::Software).unwrap();
+    assert_eq!(cars.len(), 8);
+    for entry in &cars {
+        let car = data.load_car(entry).unwrap();
+        assert_eq!(car.motor_curve.len(), 64, "{}", entry.id);
+        assert!(!car.models.shadows[0].faces.is_empty(), "{}", entry.id);
+    }
+}
+
+#[test]
+fn every_menu_finds_its_pictures() {
+    let Some(data) = oem_data() else { return };
+    let menus = data.load_menus().unwrap();
+    for menu in &menus.menus {
+        let menu_id = i32::from(menu.id);
+        let pictures = data
+            .load_menu_screen(Language::English, menu_id)
+            .unwrap()
+            .unwrap();
+        let has = |id: i32| pictures.iter().any(|p| i32::from(p.id) == id);
+        assert!(
+            menu.background < 0 || has(menu.background),
+            "menu {menu_id}: background {}",
+            menu.background
+        );
+    }
+    let loading = data.load_preview("62").unwrap().unwrap();
+    assert_eq!((loading[0].width, loading[0].height), (640, 480));
+}
+
+#[test]
+fn records_load() {
+    let Some(data) = oem_data() else { return };
+    for table in [RecordTable::TimeAttack, RecordTable::Normal] {
+        assert!(data.load_records("CANYON", table).unwrap().is_some());
+    }
+}
+
+#[test]
+fn every_track_loads() {
+    let Some(data) = oem_data() else { return };
+    let tracks = data.tracks(AssetVariant::Software).unwrap();
+    assert_eq!(tracks.len(), 13);
+    for entry in &tracks {
+        let track = data.load_track(entry).unwrap();
+        let id = &entry.id;
+        assert!(track.reverse.is_none(), "{id}");
+        assert_eq!(track.forward.difficulties.len(), 3, "{id}");
+        if id == "TEST" {
+            continue;
+        }
+        assert_eq!(track.competitors.len(), 3, "{id}");
+        assert!(!track.competitors[0].is_empty(), "{id}");
+        assert!(!track.forward.grid.is_empty(), "{id}");
+        let beacons = track.forward.beacons.as_ref().unwrap();
+        assert!(beacons.sector_starts.len() >= 2, "{id}");
+        assert_eq!(
+            beacons.sector_lines.len(),
+            beacons.sector_starts.len(),
+            "{id}"
+        );
+    }
+}
+
+/// The checkpoints derived from the beacons' events are the ones the later editions list,
+/// for the tracks whose beacons are the same.
+#[test]
+fn checkpoints_match_the_later_lists() {
+    let Some(oem) = oem_data() else { return };
+    let Some(later) = open_pod_data::locate_data_dir(None) else {
+        eprintln!("POD data not found; skipping");
+        return;
+    };
+    let later = GameData::new(DirSource::new(later));
+    let later_tracks = later.tracks(AssetVariant::Software).unwrap();
+    let mut compared = 0;
+    for entry in oem.tracks(AssetVariant::Software).unwrap() {
+        let Some(other) = later_tracks.iter().find(|t| t.id == entry.id) else {
+            continue;
+        };
+        let (a, b) = (
+            oem.load_track(&entry).unwrap(),
+            later.load_track(other).unwrap(),
+        );
+        let (Some(a), Some(b)) = (&a.forward.beacons, &b.forward.beacons) else {
+            continue;
+        };
+        if a.beacons != b.beacons {
+            continue;
+        }
+        assert_eq!(a.sector_starts, b.sector_starts, "{}", entry.id);
+        compared += 1;
+    }
+    eprintln!("{compared} tracks compared");
+}

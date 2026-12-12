@@ -33,17 +33,39 @@ impl AssetVariant {
     }
 }
 
+/// The release the data comes from. The first one (OEM, 1.0) stores several files in older
+/// layouts; the later ones (POD, POD Gold) share theirs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Edition {
+    /// POD 1.0, bundled with MMX PCs: 12 tracks, 8 cars, software data only.
+    Oem,
+    /// POD and POD Gold.
+    #[default]
+    Retail,
+}
+
 /// Information that influences how a structure is parsed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ParseContext {
     /// Asset generation of the file being parsed.
     pub variant: AssetVariant,
+    /// The release whose layout the file has.
+    pub edition: Edition,
 }
 
 impl ParseContext {
-    /// Creates a context for the given variant.
+    /// Creates a context for the given variant, in the later editions' layout.
     pub const fn new(variant: AssetVariant) -> Self {
-        Self { variant }
+        Self {
+            variant,
+            edition: Edition::Retail,
+        }
+    }
+
+    /// The same context for another edition's layout.
+    #[must_use]
+    pub const fn with_edition(self, edition: Edition) -> Self {
+        Self { edition, ..self }
     }
 }
 

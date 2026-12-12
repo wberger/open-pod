@@ -150,6 +150,71 @@ pub(super) fn parse_event_types(r: &mut Reader<'_>) -> Result<(Vec<String>, Vec<
     Ok((names, parameters))
 }
 
+/// The OEM edition's event types, which its files do not list: name and parameter record size.
+/// The files hold only each type's records: `int32 count; record[count]`.
+const OEM_EVENT_TYPES: [(&str, usize); 43] = [
+    ("...Sinon...", 0),
+    ("Active Macro", 4),
+    ("Aff Env OFF", 0),
+    ("Aff Env ON", 0),
+    ("All Macros OFF", 0),
+    ("All Macros ON", 0),
+    ("Arret Anim", 44),
+    ("Bloque Anim", 0),
+    ("Contrainte", 0),
+    ("Debug balise", 0),
+    ("DEBUT-COND", 0),
+    ("Decision PIT", 0),
+    ("Deplace Anim", 12),
+    ("Desactive Macro", 4),
+    ("Echange Macros", 8),
+    ("Fige Anim", 44),
+    ("Fin Course", 0),
+    ("Fin Dep L", 0),
+    ("FIN-COND", 0),
+    ("Init Macro", 4),
+    ("Lance Anim", 44),
+    ("Macro", 8),
+    ("N-Chrono Inter", 0),
+    ("N-Chrono Tour", 0),
+    ("P-Chrono Inter", 0),
+    ("P-Chrono Tour", 0),
+    ("Pistes cachees", 0),
+    ("Reinit Anim", 0),
+    ("Relance Anim", 0),
+    ("Remplace Macro", 8),
+    ("Reset Reverb Voit", 4),
+    ("Reverb Voiture", 4),
+    ("Son Localisé", 4),
+    ("Son Source", 4),
+    ("Son Statique", 4),
+    ("Stop Anim", 0),
+    ("Troncon", 0),
+    ("Tue Sons Localisés", 4),
+    ("Tue Sons Source", 0),
+    ("Tue Sons Statiques", 0),
+    ("Wrong-Way OFF", 0),
+    ("Wrong-Way ON", 0),
+    ("}}} (Rupture)", 0),
+];
+
+/// The OEM event types: [`OEM_EVENT_TYPES`] with the file's records.
+pub(super) fn parse_oem_event_types(
+    r: &mut Reader<'_>,
+) -> Result<(Vec<String>, Vec<EventParameters>)> {
+    let mut names = Vec::with_capacity(OEM_EVENT_TYPES.len());
+    let mut parameters = Vec::with_capacity(OEM_EVENT_TYPES.len());
+    for (name, size) in OEM_EVENT_TYPES {
+        let count = r.count(size)?;
+        names.push(name.to_owned());
+        parameters.push(EventParameters {
+            size,
+            data: r.bytes(size * count)?,
+        });
+    }
+    Ok((names, parameters))
+}
+
 /// Macros (`.mev`): chains that `Macro` events run by number. The lists after the chains are the
 /// parameters of the events that change them: each names macros, by number.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

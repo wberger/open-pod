@@ -144,7 +144,7 @@ impl Face {
 }
 
 /// A polygon mesh, the "Object" of the game files.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Mesh {
     /// Vertex positions.
     pub vertices: Vec<FixedVec3>,

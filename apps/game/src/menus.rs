@@ -1160,7 +1160,12 @@ fn catalog<S: AssetSource>(data: &GameData<S>) -> Result<(Catalog, Vec<CarListEn
             mirrored: track.mirrored,
         })
         .collect();
-    let files = data.cars(AssetVariant::Voodoo)?;
+    // The 3dfx files' defaults, else the software ones' (OEM data has no 3dfx files).
+    let files = [
+        data.cars(AssetVariant::Voodoo)?,
+        data.cars(AssetVariant::Software)?,
+    ]
+    .concat();
     let choices = |list: &[CarListEntry], previews: i32| {
         list.iter()
             .zip((previews..).step_by(PREVIEW_STRIDE as usize))
@@ -1435,6 +1440,18 @@ mod tests {
     use open_pod_data::MemorySource;
 
     use super::*;
+
+    /// Data without the 3dfx files, as OEM's: the cars' defaults come from the software files.
+    #[test]
+    fn the_catalog_takes_software_cars() {
+        let Some(dir) = std::env::var_os("OPEN_POD_OEM_DATA_DIR") else {
+            eprintln!("OPEN_POD_OEM_DATA_DIR unset; skipping");
+            return;
+        };
+        let data = GameData::new(open_pod_data::DirSource::new(dir));
+        let (catalog, _) = catalog(&data).unwrap();
+        assert_eq!(catalog.cars.len(), 8);
+    }
 
     #[test]
     fn the_installed_language_replaces_a_missing_one() {

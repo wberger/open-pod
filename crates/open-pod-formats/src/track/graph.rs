@@ -2,7 +2,7 @@
 use open_pod_math::{Fixed, FixedVec3};
 use open_pod_pbdf::Reader;
 
-use crate::Result;
+use crate::{Edition, Result};
 
 /// A node of the track graph (`.pj`). Node `i` belongs to section `i`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,19 +71,28 @@ fn references(r: &mut Reader<'_>) -> Result<Vec<usize>> {
 }
 
 impl TrackGraph {
-    /// Parses the graph after its file name.
-    pub(super) fn parse(r: &mut Reader<'_>) -> Result<Self> {
+    /// Parses the graph after its file name. OEM graphs have no neighbour records.
+    pub(super) fn parse(r: &mut Reader<'_>, edition: Edition) -> Result<Self> {
         let length = r.fixed()?;
-        let node_count = r.count(28)?;
+        let node_count = r.count(24)?;
         let arc_count = r.count(20)?;
-        let neighbour_count = r.count(12)?;
-        let _allocation = r.i32()?;
+        let neighbour_count = match edition {
+            Edition::Oem => 0,
+            Edition::Retail => {
+                let count = r.count(12)?;
+                let _allocation = r.i32()?;
+                count
+            }
+        };
         let nodes = (0..node_count)
             .map(|_| {
                 Ok(GraphNode {
                     position: r.vec3()?,
                     distance: r.fixed()?,
-                    neighbour: usize::try_from(r.i32()?).ok(),
+                    neighbour: match edition {
+                        Edition::Oem => None,
+                        Edition::Retail => usize::try_from(r.i32()?).ok(),
+                    },
                     outgoing: references(r)?,
                     incoming: references(r)?,
                 })

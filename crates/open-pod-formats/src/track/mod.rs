@@ -15,6 +15,7 @@ mod environment;
 mod events;
 mod graph;
 mod lighting;
+mod oem;
 mod repair;
 mod route;
 mod skip;
@@ -63,7 +64,7 @@ pub use repair::RepairZone;
 pub use route::{Route, Sector};
 pub use world::{Background, FLARE_PAGE_SIZE, Sky, World};
 
-use crate::{AssetVariant, FormatError, ParseContext, Result};
+use crate::{Edition, FormatError, ParseContext, Result};
 
 /// PBDF key of track files (both variants).
 pub const TRACK_KEY: PbdfKey = PbdfKey(0x0F7E);
@@ -131,11 +132,14 @@ pub struct Track {
 
 impl Track {
     /// Decrypts and parses a track file.
-    pub fn from_file_bytes(bytes: &[u8], variant: AssetVariant) -> Result<Self> {
+    pub fn from_file_bytes(bytes: &[u8], ctx: ParseContext) -> Result<Self> {
         let block_size = BlockSize::new(TRACK_BLOCK_SIZE)?;
         let file = PbdfFile::decrypt_with(bytes, TRACK_KEY, block_size)?;
         let mut r = file.section(0).ok_or(FormatError::MissingSection(0))?;
-        let main = MainSection::parse(&mut r, variant)?;
+        let main = MainSection::parse(&mut r, ctx)?;
+        if let Some(head) = main.oem_head.clone() {
+            return oem::assemble(&file, &mut r, main, head);
+        }
 
         // Old-style files have fewer entries and no reverse block.
         let has_reverse = file.section_count() == 10;
@@ -145,7 +149,9 @@ impl Track {
                 break;
             }
             expect_section_start(&file, &r, index)?;
-            forward.difficulties.push(Difficulty::parse(&mut r)?);
+            forward
+                .difficulties
+                .push(Difficulty::parse(&mut r, Edition::Retail)?);
         }
 
         let reverse = if has_reverse {
@@ -153,7 +159,9 @@ impl Track {
             let mut reverse = Direction::parse(&mut r)?;
             for index in [REVERSE_MEDIUM, REVERSE_HARD] {
                 expect_section_start(&file, &r, index)?;
-                reverse.difficulties.push(Difficulty::parse(&mut r)?);
+                reverse
+                    .difficulties
+                    .push(Difficulty::parse(&mut r, Edition::Retail)?);
             }
             Some(reverse)
         } else {
@@ -217,18 +225,30 @@ struct MainSection {
     texture_animations: TextureAnimations,
     repair_zones: Vec<RepairZone>,
     repair_time: Option<Fixed>,
+    /// What OEM files keep in the main section that the later ones keep per direction.
+    oem_head: Option<oem::Head>,
 }
 
 impl MainSection {
-    fn parse(r: &mut Reader<'_>, variant: AssetVariant) -> Result<Self> {
-        let ctx = ParseContext::new(variant);
-        let check = r.i32()?;
-        if check != CHECK_VALUE {
-            return Err(FormatError::invalid("track check value", check));
+    fn parse(r: &mut Reader<'_>, ctx: ParseContext) -> Result<Self> {
+        let variant = ctx.variant;
+        let edition = ctx.edition;
+        if edition == Edition::Retail {
+            let check = r.i32()?;
+            if check != CHECK_VALUE {
+                return Err(FormatError::invalid("track check value", check));
+            }
+            let _unused = r.i32()?;
         }
-        let _unused = r.i32()?;
-        let (event_types, event_parameters) = events::parse_event_types(r)?;
+        let (event_types, event_parameters) = match edition {
+            Edition::Oem => events::parse_oem_event_types(r)?,
+            Edition::Retail => events::parse_event_types(r)?,
+        };
         let macros = Macros::parse(r)?;
+        let lap_times = match edition {
+            Edition::Oem => Some(LapTimes::parse(r)?),
+            Edition::Retail => None,
+        };
         let route = Route::parse(r, variant)?;
         let sectors = route.sectors.len();
         let (visibility, unsearchable) = parse_visibility(r, sectors)?;
@@ -250,6 +270,17 @@ impl MainSection {
         } else {
             None
         };
+        let oem_head = match lap_times {
+            Some(lap_times) => {
+                let (beacons, phases) = direction::parse_beacons(r, edition)?;
+                Some(oem::Head {
+                    lap_times,
+                    beacons,
+                    phases,
+                })
+            }
+            None => None,
+        };
         let speakers = if is_present(&r.pstring()?) {
             events::parse_speakers(r)?
         } else {
@@ -259,7 +290,9 @@ impl MainSection {
         let background = Background::parse(r, variant)?;
         let sky = Sky::parse(r, variant)?;
         let texture_animations = animation::parse_surface_animations(r, &route)?;
-        let (repair_zones, repair_time) = if is_present(&r.pstring()?) {
+        // OEM files keep pits in their tail instead.
+        let (repair_zones, repair_time) = if edition == Edition::Retail && is_present(&r.pstring()?)
+        {
             let (zones, time) = RepairZone::parse_list(r)?;
             (zones, Some(time))
         } else {
@@ -282,6 +315,7 @@ impl MainSection {
             texture_animations,
             repair_zones,
             repair_time,
+            oem_head,
         })
     }
 }

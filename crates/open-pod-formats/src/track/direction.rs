@@ -6,7 +6,7 @@ use super::graph::TrackGraph;
 
 use super::events::{Phases, parse_event_list};
 use super::is_present;
-use crate::{FormatError, Result};
+use crate::{Edition, FormatError, Result};
 
 /// Reference times of a direction (`.tim`, 0x38 bytes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -24,7 +24,7 @@ pub struct LapTimes {
 const PARTS: usize = 5;
 
 impl LapTimes {
-    fn parse(r: &mut Reader<'_>) -> Result<Self> {
+    pub(super) fn parse(r: &mut Reader<'_>) -> Result<Self> {
         let has_lap = r.i32()? != 0;
         let lap_min = r.fixed()?;
         let lap_avg = r.fixed()?;
@@ -81,7 +81,7 @@ pub struct Beacons {
 }
 
 impl Beacons {
-    fn parse(r: &mut Reader<'_>) -> Result<Self> {
+    fn parse(r: &mut Reader<'_>, edition: Edition) -> Result<Self> {
         let events = parse_event_list(r)?;
         let n = r.count(5 * 12 + 8)?;
         let beacons = (0..n)
@@ -98,7 +98,11 @@ impl Beacons {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let m = r.count(32)?;
+        // OEM files list no checkpoints: the track derives them.
+        let m = match edition {
+            Edition::Oem => 0,
+            Edition::Retail => r.count(32)?,
+        };
         let (sector_starts, sector_lines) = (0..m)
             .map(|_| {
                 let raw = r.i32()?;
@@ -158,7 +162,12 @@ pub struct DrivingLines {
 }
 
 impl DrivingLines {
-    fn parse(r: &mut Reader<'_>) -> Result<Self> {
+    fn parse(r: &mut Reader<'_>, edition: Edition) -> Result<Self> {
+        if edition == Edition::Oem {
+            // int32 passCount; int32 passes[passCount]: not used.
+            let passes = r.count(4)?;
+            r.skip(passes * 4)?;
+        }
         let n = r.count(12)?;
         let positions = (0..n).map(|_| r.vec3()).collect::<Result<Vec<_>, _>>()?;
         let sections = r.count(4)?;
@@ -224,15 +233,15 @@ pub struct Difficulty {
 }
 
 impl Difficulty {
-    pub(super) fn parse(r: &mut Reader<'_>) -> Result<Self> {
+    pub(super) fn parse(r: &mut Reader<'_>, edition: Edition) -> Result<Self> {
         let name = r.pstring()?;
         let driving_lines = if is_present(&r.pstring()?) {
-            Some(DrivingLines::parse(r)?)
+            Some(DrivingLines::parse(r, edition)?)
         } else {
             None
         };
         let graph = if is_present(&r.pstring()?) {
-            Some(TrackGraph::parse(r)?)
+            Some(TrackGraph::parse(r, edition)?)
         } else {
             None
         };
@@ -263,23 +272,9 @@ impl Direction {
     /// Parses a direction block followed by its inline EASY difficulty block.
     pub(super) fn parse(r: &mut Reader<'_>) -> Result<Self> {
         let lap_times = LapTimes::parse(r)?;
-        let (beacons, phases) = if is_present(&r.pstring()?) {
-            let beacons = Beacons::parse(r)?;
-            (Some(beacons), Phases::parse(r)?)
-        } else {
-            (None, Phases::default())
-        };
-        let n = r.count(36)?;
-        let grid = (0..n)
-            .map(|_| {
-                let position = r.vec3()?;
-                let forward = r.vec3()?;
-                // The second axis is zero in every shipped file.
-                r.vec3()?;
-                Ok(GridSlot { position, forward })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let easy = Difficulty::parse(r)?;
+        let (beacons, phases) = parse_beacons(r, Edition::Retail)?;
+        let grid = parse_grid(r)?;
+        let easy = Difficulty::parse(r, Edition::Retail)?;
         Ok(Self {
             lap_times,
             beacons,
@@ -288,6 +283,33 @@ impl Direction {
             difficulties: vec![easy],
         })
     }
+}
+
+/// The beacons (`.bal`) and phases (`.pha`) after their file name; none when absent.
+pub(super) fn parse_beacons(
+    r: &mut Reader<'_>,
+    edition: Edition,
+) -> Result<(Option<Beacons>, Phases)> {
+    if is_present(&r.pstring()?) {
+        let beacons = Beacons::parse(r, edition)?;
+        Ok((Some(beacons), Phases::parse(r)?))
+    } else {
+        Ok((None, Phases::default()))
+    }
+}
+
+/// The starting grid (`.gri`): `int32 n; {vec3 position, forward, axis}[n]`.
+pub(super) fn parse_grid(r: &mut Reader<'_>) -> Result<Vec<GridSlot>> {
+    let n = r.count(36)?;
+    (0..n)
+        .map(|_| {
+            let position = r.vec3()?;
+            let forward = r.vec3()?;
+            // The second axis is zero in every shipped file.
+            r.vec3()?;
+            Ok(GridSlot { position, forward })
+        })
+        .collect()
 }
 
 #[cfg(test)]

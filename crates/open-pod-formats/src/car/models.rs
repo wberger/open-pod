@@ -2,7 +2,7 @@
 use open_pod_pbdf::Reader;
 
 use crate::common::{Decor, Mesh, MeshFlags, Prism, Shading, TextureChapter};
-use crate::{Parse, ParseContext, Result};
+use crate::{Edition, Parse, ParseContext, Result};
 
 /// Chassis pieces in file order within one damage state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -120,12 +120,19 @@ impl Parse for CarModels {
         for _ in 0..22 {
             parts.push(ModelPart::parse(r, ctx, flags)?);
         }
-        let shadows = [
-            Mesh::parse(r, flags)?,
-            Mesh::parse(r, flags)?,
-            Mesh::parse(r, flags)?,
-            Mesh::parse(r, flags)?,
-        ];
+        let shadows = match ctx.edition {
+            // One shadow for every state: it stands in the front slots, intact and wrecked.
+            Edition::Oem => {
+                let shadow = Mesh::parse(r, flags)?;
+                [shadow.clone(), Mesh::default(), shadow, Mesh::default()]
+            }
+            Edition::Retail => [
+                Mesh::parse(r, flags)?,
+                Mesh::parse(r, flags)?,
+                Mesh::parse(r, flags)?,
+                Mesh::parse(r, flags)?,
+            ],
+        };
         let mut parts = parts.into_iter();
         let mut next = || parts.next().expect("22 parts were parsed");
         let chassis = std::array::from_fn(|_| std::array::from_fn(|_| next()));

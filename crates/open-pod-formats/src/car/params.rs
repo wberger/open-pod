@@ -7,6 +7,10 @@ pub const GEAR_SLOTS: usize = 9;
 
 /// Size of the raw parameter block.
 pub const CAR_PARAMS_SIZE: usize = 0x558;
+/// Size of the OEM block: 4 more runtime steering bytes after `steer_recall`.
+pub const OEM_CAR_PARAMS_SIZE: usize = 0x55C;
+/// Where the OEM block's extra bytes start: the second half of its 8 steering bytes.
+const OEM_EXTRA: std::ops::Range<usize> = 0x494..0x498;
 const PART_SIZE: usize = 0xD8;
 
 /// The five physical parts of a car, in file order.
@@ -178,6 +182,14 @@ impl CarParams {
             transmission,
             raw: Box::new(raw),
         }
+    }
+
+    /// Decodes an OEM block: the later layout without the extra runtime bytes.
+    pub fn from_oem_bytes(raw: [u8; OEM_CAR_PARAMS_SIZE]) -> Self {
+        let mut later = [0u8; CAR_PARAMS_SIZE];
+        later[..OEM_EXTRA.start].copy_from_slice(&raw[..OEM_EXTRA.start]);
+        later[OEM_EXTRA.start..].copy_from_slice(&raw[OEM_EXTRA.end..]);
+        Self::from_bytes(later)
     }
 
     /// Values of one part.

@@ -33,5 +33,5 @@ mod xor_records;
 #[cfg(test)]
 mod fixtures;
 
-pub use context::{AssetVariant, Parse, ParseContext};
+pub use context::{AssetVariant, Edition, Parse, ParseContext};
 pub use error::{FormatError, Result};
