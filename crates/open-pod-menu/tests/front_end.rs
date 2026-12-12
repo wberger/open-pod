@@ -143,6 +143,7 @@ fn front_end_with(sound: SoundSettings) -> Option<(FrontEnd, MenuFile)> {
         cars,
         bonus_cars,
         factory_cars,
+        edition: open_pod_formats::Edition::Retail,
     };
     let front_end = FrontEnd::new(&menus, fonts, catalog, settings, start).with_result_texts(texts);
     Some((front_end, menus))

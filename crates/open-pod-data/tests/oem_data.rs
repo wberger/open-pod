@@ -61,6 +61,35 @@ fn every_menu_finds_its_pictures() {
     assert_eq!((loading[0].width, loading[0].height), (640, 480));
 }
 
+/// The menus take the later option numbers: the later options stand hidden, and OEM's
+/// CHANGE PLAYER NAME leaves the later opponents button's place, still naming player 1.
+#[test]
+fn the_menus_take_the_later_numbering() {
+    let Some(data) = oem_data() else { return };
+    let menus = data.load_menus().unwrap();
+    let count = |id: i32| menus.menu(id).unwrap().options.len();
+    let later = [
+        (0, 8),
+        (7, 2),
+        (10, 28),
+        (16, 9),
+        (17, 60),
+        (18, 32),
+        (24, 10),
+        (51, 89),
+    ];
+    for (id, options) in later {
+        assert_eq!(count(id), options, "menu {id}");
+    }
+    assert_eq!(count(53), 45);
+
+    let options = &menus.menu(10).unwrap().options;
+    let (placeholder, rename) = (&options[8], &options[27]);
+    assert_eq!((placeholder.state, placeholder.activate), (-1, 0));
+    assert_eq!((rename.activate, rename.frame.left), (212, 53));
+    assert_eq!(options[7].links.down, 27);
+}
+
 #[test]
 fn records_load() {
     let Some(data) = oem_data() else { return };

@@ -16,6 +16,7 @@
 //! championship, menu 60's Save saves one (`championship_files`). The track menu lists the tracks
 //! of a custom one (`track_list`).
 
+use open_pod_formats::Edition;
 use open_pod_formats::championship_save::SaveKind;
 use open_pod_formats::track::TrackDirection;
 use open_pod_math::Fixed;
@@ -638,12 +639,14 @@ impl FrontEnd {
     }
 
     /// The difficulty's mirrored tracks are open: a championship won at it, or `MIROR` typed this
-    /// session.
+    /// session. OEM has none.
     pub(crate) fn mirrors_unlocked(&self) -> bool {
-        self.settings
-            .mirrors
-            .union(self.cheats.mirrors)
-            .contains(self.settings.difficulty)
+        self.catalog.edition == Edition::Retail
+            && self
+                .settings
+                .mirrors
+                .union(self.cheats.mirrors)
+                .contains(self.settings.difficulty)
     }
 
     /// Back to the main menu, out of the championship.

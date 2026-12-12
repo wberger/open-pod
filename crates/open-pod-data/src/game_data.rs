@@ -439,7 +439,11 @@ impl<S: AssetSource> GameData<S> {
 
     /// Loads the menu definitions, `BETAMNU.BIN`.
     pub fn load_menus(&self) -> Result<MenuFile, DataError> {
-        self.parse(MENUS, open_pod_formats::menu::parse)
+        let mut menus = self.parse(MENUS, open_pod_formats::menu::parse)?;
+        if self.edition == Edition::Oem {
+            oem::number_as_later(&mut menus);
+        }
+        Ok(menus)
     }
 
     /// Loads the menu fonts, `FNT_MENU.BP3`, their glyphs' stray stripes cleared

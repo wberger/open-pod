@@ -11,6 +11,7 @@
 //!  BACK (6), Escape: changes dropped     OK (7): kept, for the game to save
 //! ```
 
+use open_pod_formats::Edition;
 use open_pod_formats::menu::{Align, Frame, Label, Links, MenuOption, OptionKind};
 use open_pod_input::{Action, Bindings, Player, Source};
 
@@ -268,10 +269,16 @@ impl FrontEnd {
         for option in options::ROWS {
             self.set_state(option, SHOWN);
         }
-        // Around: Accelerate up to the player button, Back left to it.
-        self.option_mut(options::ACTIONS[0]).links.up = options::PLAYER as i16;
-        self.option_mut(options::ACTIONS[5]).links.down = options::PLAYER as i16;
-        self.option_mut(options::BACK).links.left = options::PLAYER as i16;
+        match self.catalog.edition {
+            // No player 2.
+            Edition::Oem => self.set_state(options::PLAYER, HIDDEN),
+            // Around: Accelerate up to the player button, Back left to it.
+            Edition::Retail => {
+                self.option_mut(options::ACTIONS[0]).links.up = options::PLAYER as i16;
+                self.option_mut(options::ACTIONS[5]).links.down = options::PLAYER as i16;
+                self.option_mut(options::BACK).links.left = options::PLAYER as i16;
+            }
+        }
         self.show_controls();
     }
 
@@ -313,5 +320,24 @@ impl FrontEnd {
         self.set_state(shown, SHOWN);
         self.set_state(hidden, HIDDEN);
         self.set_state(options::WHEEL_PICTURE, HIDDEN);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// OEM has no player 2: no player button.
+    #[test]
+    fn oem_controls_have_one_player() {
+        let Some(mut fe) = crate::navigation::tests::oem_front_end() else {
+            return;
+        };
+        fe.enter(CONTROLS);
+        assert_eq!(fe.option(options::PLAYER).state, HIDDEN);
+        assert_eq!(
+            crate::navigation::tests::unreached(&mut fe),
+            [] as [usize; 0]
+        );
     }
 }

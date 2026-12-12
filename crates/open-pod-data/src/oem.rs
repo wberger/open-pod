@@ -9,6 +9,14 @@
 //! menu 10 (options):    MENUS  <  OPTIO
 //! menu 18 (Time Attack): MENUS  <  FMTMCK (background 7)
 //! ```
+//!
+//! Menus: the later editions added options; OEM's are numbered as theirs
+//! ([`number_as_later`]).
+
+use open_pod_formats::menu::{Align, Frame, Label, Links, Menu, MenuFile, MenuOption, OptionKind};
+
+/// No sound on activation.
+const NO_SOUND: i32 = -1;
 
 /// The screen files every menu starts from.
 const MENUS: &str = "MENUS";
@@ -59,4 +67,107 @@ pub(crate) fn preview_file(name: &str) -> &str {
         .iter()
         .find(|&&(later, _)| later == name)
         .map_or(name, |&(_, file)| file)
+}
+
+/// The later editions' option count per menu: they added options after OEM's, which the
+/// front end finds by number. OEM's menus are filled up to it with [`placeholder`]s.
+const LATER_OPTION_COUNTS: &[(i32, usize)] = &[
+    (0, 8),
+    (7, 2),
+    (10, 27),
+    (16, 9),
+    (17, 60),
+    (18, 32),
+    (24, 10),
+    (51, 89),
+    (53, 45),
+];
+
+/// A function id that means another thing later: (menu, option, OEM's function, the later
+/// function doing what OEM's did). OEM's 206 edits player 1's name; later it removes an
+/// opponent and 212 edits the name.
+const RENAMED_FUNCTIONS: &[(i32, usize, u16, u16)] = &[(OPTIONS, CHANGE_NAME, 206, 212)];
+const OPTIONS: i32 = 10;
+/// OEM's CHANGE PLAYER NAME, where the later options menu has its opponents button: it
+/// moves past the later options.
+const CHANGE_NAME: usize = 8;
+
+/// An option hidden state, as the menu file stores it.
+const HIDDEN: i32 = -1;
+
+/// Gives OEM's menus the later option numbers.
+///
+/// ```text
+/// options (10):  0 … 7  8 CHANGE PLAYER NAME  9 … 21
+///           ⇒   0 … 7  8 placeholder         9 … 21  22 … 26 placeholders  27 CHANGE PLAYER NAME
+/// ```
+pub(crate) fn number_as_later(file: &mut MenuFile) {
+    for menu in &mut file.menus {
+        let id = i32::from(menu.id);
+        if let Some(&(_, count)) = LATER_OPTION_COUNTS.iter().find(|&&(m, _)| m == id) {
+            while menu.options.len() < count {
+                menu.options.push(placeholder(menu.options.len()));
+            }
+        }
+        for &(_, option, oem, later) in RENAMED_FUNCTIONS.iter().filter(|r| r.0 == id) {
+            if menu.options[option].activate == oem {
+                menu.options[option].activate = later;
+                move_option(menu, option);
+            }
+        }
+    }
+}
+
+/// An option nothing draws, hits or reaches.
+fn placeholder(index: usize) -> MenuOption {
+    let me = link(index);
+    MenuOption {
+        frame: Frame::default(),
+        label: Label {
+            text: String::new(),
+            align: Align::Left,
+            size: 0,
+            font: 0,
+        },
+        activate_sound: NO_SOUND,
+        links: Links {
+            up: me,
+            down: me,
+            left: me,
+            right: me,
+        },
+        activate: 0,
+        repeats: false,
+        state: HIDDEN,
+        kind: OptionKind::Text,
+    }
+}
+
+/// Moves an option to the end, a placeholder in its place; links to it follow.
+fn move_option(menu: &mut Menu, from: usize) {
+    let to = menu.options.len();
+    let (from_link, to_link) = (link(from), link(to));
+    let mut moved = std::mem::replace(&mut menu.options[from], placeholder(from));
+    for links in menu
+        .options
+        .iter_mut()
+        .map(|o| &mut o.links)
+        .chain(std::iter::once(&mut moved.links))
+    {
+        for target in [
+            &mut links.up,
+            &mut links.down,
+            &mut links.left,
+            &mut links.right,
+        ] {
+            if *target == from_link {
+                *target = to_link;
+            }
+        }
+    }
+    menu.options.push(moved);
+}
+
+fn link(index: usize) -> i16 {
+    i16::try_from(index).unwrap_or(i16::MAX)
 }

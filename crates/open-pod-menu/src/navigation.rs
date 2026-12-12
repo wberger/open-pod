@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Moving the focus by keys: arrows follow the options' links, Tab steps through the list.
 
+use open_pod_formats::Edition;
+
 use crate::front_end::{Action, FrontEnd, TOP_MENU};
-use crate::handlers::{OPTIONS, SELECTABLE, TRACKS};
+use crate::handlers::{OPTIONS, SELECTABLE, TRACKS, options};
 
 /// A link to the option focused before.
 const PREVIOUS_FOCUS: i16 = 999;
@@ -18,7 +20,12 @@ impl FrontEnd {
         let start = self.focus;
         let link = self.link(start, action);
         if link == PREVIOUS_FOCUS {
-            let back = previous_focus(self.menu_id(), action, self.previous_focus);
+            let back = previous_focus(
+                self.menu_id(),
+                action,
+                self.previous_focus,
+                self.catalog.edition,
+            );
             self.focus_on(back);
             return;
         }
@@ -100,15 +107,18 @@ impl FrontEnd {
 ///          main (0)        options (10)     tracks (17)
 /// up       p ≥ 4 → 3       p ≤ 10 → 16      p ≥ 12 → 11
 /// down     p ≥ 4 → 3
-/// left     p ≥ 4 → 2       p ≥ 10 → 8
+/// left     p ≥ 4 → 2       p ≥ 10 → 8 (OEM: CHANGE PLAYER NAME, numbered 27)
 /// right    p ≥ 4 → 3
 /// ```
-fn previous_focus(menu: i32, action: Action, previous: usize) -> usize {
+fn previous_focus(menu: i32, action: Action, previous: usize, edition: Edition) -> usize {
     match (menu, action) {
         (TOP_MENU, Action::Left) if previous >= 4 => 2,
         (TOP_MENU, _) if previous >= 4 => 3,
         (OPTIONS, Action::Up) if previous <= 10 => 16,
-        (OPTIONS, Action::Left) if previous >= 10 => 8,
+        (OPTIONS, Action::Left) if previous >= 10 => match edition {
+            Edition::Oem => options::CHANGE_NAME,
+            Edition::Retail => options::MORE,
+        },
         (TRACKS, Action::Up) if previous >= 12 => 11,
         _ => previous,
     }
@@ -136,7 +146,21 @@ pub(crate) mod tests {
     type Screen = (&'static str, fn(&mut FrontEnd));
 
     pub(crate) fn front_end() -> Option<FrontEnd> {
-        let data = GameData::new(DirSource::new(locate_data_dir(None)?));
+        front_end_on(locate_data_dir(None)?)
+    }
+
+    /// The front end on the OEM data (`OPEN_POD_OEM_DATA_DIR`).
+    pub(crate) fn oem_front_end() -> Option<FrontEnd> {
+        let Some(dir) = std::env::var_os("OPEN_POD_OEM_DATA_DIR") else {
+            eprintln!("OPEN_POD_OEM_DATA_DIR unset; skipping");
+            return None;
+        };
+        front_end_on(dir.into())
+    }
+
+    fn front_end_on(dir: std::path::PathBuf) -> Option<FrontEnd> {
+        let data = GameData::new(DirSource::new(dir));
+        let edition = data.edition();
         let menus = data.load_menus().ok()?;
         let fonts = HudFonts::new(&data.load_menu_fonts().ok()?);
         let tracks = (0..20)
@@ -188,6 +212,7 @@ pub(crate) mod tests {
                 cars,
                 bonus_cars: Vec::new(),
                 factory_cars: Vec::new(),
+                edition,
             },
             settings,
             start,
@@ -235,15 +260,9 @@ pub(crate) mod tests {
             .collect()
     }
 
-    /// Every option that can be chosen can be reached with the arrows, on every screen the port
-    /// opens.
-    #[test]
-    fn the_arrows_reach_every_option() {
-        let Some(mut fe) = front_end() else {
-            eprintln!("no game data: skipped");
-            return;
-        };
-        let screens: [Screen; 17] = [
+    /// Every screen the port opens, in an order that opens each.
+    fn screens() -> [Screen; 17] {
+        [
             ("main", |fe| fe.enter(TOP_MENU)),
             ("exit", |fe| fe.enter(1)),
             ("options", |fe| fe.enter(OPTIONS)),
@@ -276,9 +295,19 @@ pub(crate) mod tests {
             ("championship save", |fe| fe.enter(45)),
             ("pause", FrontEnd::pause),
             ("results", |fe| fe.enter(RESULTS)),
-        ];
+        ]
+    }
+
+    /// Every option that can be chosen can be reached with the arrows, on every screen the port
+    /// opens.
+    #[test]
+    fn the_arrows_reach_every_option() {
+        let Some(mut fe) = front_end() else {
+            eprintln!("no game data: skipped");
+            return;
+        };
         let mut missing = Vec::new();
-        for (name, open) in screens {
+        for (name, open) in screens() {
             open(&mut fe);
             let unreached = unreached(&mut fe);
             if !unreached.is_empty() {
@@ -289,6 +318,35 @@ pub(crate) mod tests {
         // among themselves: the mouse picks them) nor the track's or the car's picture.
         let names = (29..=40).chain([42]).chain(47..=50).collect();
         assert_eq!(missing, [("tracks", names), ("cars", vec![6])]);
+    }
+
+    /// On OEM's data the later options, padded in as placeholders, stay out of reach: no init
+    /// makes one selectable, no arrow leads to one.
+    #[test]
+    fn oem_screens_leave_the_later_options_out() {
+        let Some(mut fe) = oem_front_end() else {
+            return;
+        };
+        let placeholder = |option: &open_pod_formats::menu::MenuOption| {
+            option.frame == open_pod_formats::menu::Frame::default() && option.activate == 0
+        };
+        let mut offered = Vec::new();
+        for (name, open) in screens() {
+            open(&mut fe);
+            let options = &fe.menus[fe.current].options;
+            let selectable = (0..options.len())
+                .filter(|&k| options[k].state >= SELECTABLE && placeholder(&options[k]));
+            let mut found: BTreeSet<usize> = selectable.collect();
+            found.extend(
+                reached(&mut fe)
+                    .into_iter()
+                    .filter(|&k| placeholder(fe.option(k))),
+            );
+            if !found.is_empty() {
+                offered.push((name, found));
+            }
+        }
+        assert_eq!(offered, []);
     }
 
     fn press(fe: &mut FrontEnd, action: Action) {

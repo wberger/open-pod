@@ -15,7 +15,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use open_pod_data::{DirSource, GameData, Language};
-use open_pod_formats::still::Bitmap;
+use open_pod_formats::Edition;
+use open_pod_formats::still::{Bitmap, Still};
 use open_pod_hud::OPAQUE;
 use open_pod_menu::Showing;
 use open_pod_mesh::RgbaImage;
@@ -97,6 +98,18 @@ impl From<Intro> for open_pod_menu::Intro {
     }
 }
 
+/// The frame around the intro and the outros; OEM data, without 3dfx files, has none.
+fn frame(data: &GameData<DirSource>) -> Result<Option<Still>> {
+    match data.edition() {
+        Edition::Oem => Ok(None),
+        Edition::Retail => Ok(Some(data.load_still(FRAME)?)),
+    }
+}
+
+fn backdrops(frame: Option<&Still>) -> Vec<&Bitmap> {
+    frame.map(|still| &still.bitmap).into_iter().collect()
+}
+
 /// What the films need: the files, the speakers' film way and the language's sound track.
 pub(crate) struct Cinema {
     data: GameData<DirSource>,
@@ -146,14 +159,14 @@ impl Cinema {
         {
             return Ok(Ending::Over);
         }
-        let frame = self.data.load_still(FRAME)?;
+        let frame = frame(&self.data)?;
         self.play(
             rl,
             thread,
             pads,
             &[INTRO, INTRO_CD],
             Screening::new(Stage::Framed, Close::Held),
-            &[&frame.bitmap],
+            &backdrops(frame.as_ref()),
         )
     }
 
@@ -170,9 +183,10 @@ impl Cinema {
             Showing::ChampionshipWon => WON,
             Showing::ChampionshipLost => LOST,
         };
-        let frame = self.data.load_still(FRAME)?;
+        let frame = frame(&self.data)?;
         let screening = Screening::new(Stage::Framed, Close::AtOnce);
-        if self.play(rl, thread, pads, &[outro], screening, &[&frame.bitmap])? == Ending::Closed {
+        let backdrops = backdrops(frame.as_ref());
+        if self.play(rl, thread, pads, &[outro], screening, &backdrops)? == Ending::Closed {
             return Ok(Ending::Closed);
         }
         if showing == Showing::ChampionshipWon {
@@ -422,5 +436,16 @@ mod tests {
     fn each_language_has_its_sound_track() {
         assert_eq!(sound_track(Language::Italian), 3);
         assert_eq!(sound_track(Language::Spanish), 4);
+    }
+
+    /// OEM data has no 3dfx files: the films play unframed.
+    #[test]
+    fn oem_films_have_no_frame() {
+        let Some(dir) = std::env::var_os("OPEN_POD_OEM_DATA_DIR") else {
+            eprintln!("OPEN_POD_OEM_DATA_DIR unset; skipping");
+            return;
+        };
+        let data = GameData::new(DirSource::new(dir));
+        assert!(frame(&data).unwrap().is_none());
     }
 }
