@@ -3,6 +3,7 @@
 //! port has not taken over leaves its option inert, and a menu it has not taken over does not open:
 //! the front end keeps to single races and the options.
 
+use open_pod_data::FOCUS_PLAYER_NAME;
 use open_pod_formats::car::CarSettings;
 use open_pod_formats::menu::{NO_IMAGE, OptionKind};
 use open_pod_formats::track::TrackDirection;
@@ -291,7 +292,7 @@ pub(crate) fn ported_menu(id: i32) -> bool {
 }
 
 /// The functions [`FrontEnd::run`] runs itself.
-const OWN_FUNCTIONS: [u16; 35] = [
+const OWN_FUNCTIONS: [u16; 36] = [
     RIEN,
     SORTIE,
     SOUS_MENU,
@@ -317,6 +318,7 @@ const OWN_FUNCTIONS: [u16; 35] = [
     CHOIX_SELECTION_CAR_OU_TYPE,
     OP_PLAYER_1,
     OP_PLAYER_2,
+    FOCUS_PLAYER_NAME,
     CHOIX_CIRCUIT,
     INIT_MENU_OPTIONS,
     OP_DIFFICULTY_LEVEL,
@@ -535,8 +537,8 @@ impl FrontEnd {
                     Flow::Outcome(Outcome::Race(Box::new(choice)))
                 });
             }
-            OP_PLAYER_1 | OP_PLAYER_2 => {
-                self.type_name(usize::from(function.0 == OP_PLAYER_2));
+            OP_PLAYER_1 | OP_PLAYER_2 | FOCUS_PLAYER_NAME => {
+                self.player_name(function.0);
                 return Flow::Handled;
             }
             INIT_MENU_OPTIONS => self.init_options(),
@@ -1242,6 +1244,14 @@ impl FrontEnd {
         ));
     }
 
+    /// A player's name: typed in its box, or the focus handed to player 1's.
+    fn player_name(&mut self, function: u16) {
+        match function {
+            FOCUS_PLAYER_NAME => self.focus_on(options::NAMES[0]),
+            _ => self.type_name(usize::from(function == OP_PLAYER_2)),
+        }
+    }
+
     /// `OP_PLAYER_1`, `OP_PLAYER_2`: the name's box starts empty.
     fn type_name(&mut self, player: usize) {
         let option = self.focus;
@@ -1517,6 +1527,20 @@ mod tests {
         fe.focus_on(1);
         fe.step(crate::front_end::Action::Left);
         assert_eq!(fe.focus, CHANGE_NAME);
+
+        // CHANGE PLAYER NAME hands the focus to the name's box.
+        crate::navigation::tests::click(&mut fe, CHANGE_NAME);
+        assert_eq!(fe.focus, options::NAMES[0]);
+    }
+
+    /// OEM's car menu offers the car swap's screen (FAHRZEUG LADEN).
+    #[test]
+    fn oem_cars_offer_the_car_swap() {
+        let Some(mut fe) = crate::navigation::tests::oem_front_end() else {
+            return;
+        };
+        fe.enter(CARS);
+        assert_eq!(fe.option(cars::SWAP).state, SELECTABLE);
     }
 
     #[test]

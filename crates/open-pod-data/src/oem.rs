@@ -13,9 +13,11 @@
 //! Menus: the later editions added options; OEM's are numbered as theirs
 //! ([`number_as_later`]).
 
-use open_pod_formats::menu::{Align, Frame, Label, Links, Menu, MenuFile, MenuOption, OptionKind};
+use open_pod_formats::menu::{
+    Align, Frame, Label, Links, Menu, MenuFile, MenuOption, NO_IMAGE, OptionKind,
+};
 
-use crate::{Features, Offer, OptionMove, OptionState, Seats, StatePatch};
+use crate::{FOCUS_PLAYER_NAME, Features, Offer, OptionMove, OptionState, Seats, StatePatch};
 
 /// No sound on activation.
 const NO_SOUND: i32 = -1;
@@ -85,10 +87,29 @@ const LATER_OPTION_COUNTS: &[(i32, usize)] = &[
     (53, 45),
 ];
 
-/// A function id that means another thing later: (menu, option, OEM's function, the later
-/// function doing what OEM's did). OEM's 206 edits player 1's name; later it removes an
-/// opponent and 212 edits the name.
-const RENAMED_FUNCTIONS: &[(i32, usize, u16, u16)] = &[(OPTIONS, CHANGE_NAME, 206, 212)];
+/// A function id that means another thing later: (menu, option, OEM's function, the function
+/// doing what OEM's did). OEM's 206 focuses player 1's name box; later it removes an opponent.
+const RENAMED_FUNCTIONS: &[(i32, usize, u16, u16)] =
+    &[(OPTIONS, CHANGE_NAME, 206, FOCUS_PLAYER_NAME)];
+
+/// Buttons OEM's inits leave to the background (state 2): unlit, the button painted on it shows.
+/// The later inits use state 1, which draws the later unlit picture; OEM has none, its slot
+/// holds the lit one. The slot is emptied (OEM's numbers).
+const NO_UNLIT_PICTURE: &[(i32, &[usize])] = &[
+    // Ubi Online: off in OEM, its unlit picture none.
+    (0, &[0, 1, 2, 3, 4, 5]),
+    (1, &[0, 1]),
+    (OPTIONS, &[0, 1, 2, 3, 4, 5, 7, CHANGE_NAME]),
+    (13, &[0, 1, 2, 3, 6, 7]),
+    // The setup's buttons; OEM's stray unlit slots hold the raise arrow.
+    (26, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]),
+    // The pause's quit buttons and its question's YES, NO.
+    (32, &[3, 4, 6, 7]),
+];
+
+/// OEM's Dolby ON and OFF: the chosen one state 1 (its picture), the other 2 (the background).
+/// The later ones are check boxes, the picture when checked.
+const CHECK_BOXES: &[(i32, usize)] = &[(OPTIONS, 14), (OPTIONS, 15)];
 const OPTIONS: i32 = 10;
 /// OEM's CHANGE PLAYER NAME, where the later options menu has its opponents button: it
 /// moves past the later options.
@@ -162,6 +183,24 @@ pub(crate) fn number_as_later(file: &mut MenuFile) {
         if let Some(&(_, count)) = LATER_OPTION_COUNTS.iter().find(|&&(m, _)| m == id) {
             while menu.options.len() < count {
                 menu.options.push(placeholder(menu.options.len()));
+            }
+        }
+        for &(_, options) in NO_UNLIT_PICTURE.iter().filter(|n| n.0 == id) {
+            for &option in options {
+                match &mut menu.options[option].kind {
+                    OptionKind::Image { images } => images[1] = NO_IMAGE,
+                    OptionKind::SubMenuImage { images, .. } => images[0] = NO_IMAGE,
+                    _ => {}
+                }
+            }
+        }
+        for &(_, option) in CHECK_BOXES.iter().filter(|c| c.0 == id) {
+            let kind = &mut menu.options[option].kind;
+            if let OptionKind::Image { images } = kind {
+                *kind = OptionKind::CheckBox {
+                    checked: false,
+                    images: [NO_IMAGE, images[2]],
+                };
             }
         }
         for &(_, option, oem, later) in RENAMED_FUNCTIONS.iter().filter(|r| r.0 == id) {

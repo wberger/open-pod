@@ -5,8 +5,10 @@
 //! and pass with a notice when it is unset.
 
 use open_pod_data::{
-    DirSource, GameData, Language, Offer, OptionState, RecordTable, Seats, StatePatch,
+    DirSource, FOCUS_PLAYER_NAME, GameData, Language, Offer, OptionState, RecordTable, Seats,
+    StatePatch,
 };
+use open_pod_formats::menu::{NO_IMAGE, OptionKind};
 use open_pod_formats::{AssetVariant, Edition};
 
 const OEM_DATA_ENV: &str = "OPEN_POD_OEM_DATA_DIR";
@@ -88,8 +90,66 @@ fn the_menus_take_the_later_numbering() {
     let options = &menus.menu(10).unwrap().options;
     let (placeholder, rename) = (&options[8], &options[27]);
     assert_eq!((placeholder.state, placeholder.activate), (-1, 0));
-    assert_eq!((rename.activate, rename.frame.left), (212, 53));
+    assert_eq!(
+        (rename.activate, rename.frame.left),
+        (FOCUS_PLAYER_NAME, 53)
+    );
     assert_eq!(options[7].links.down, 27);
+}
+
+/// OEM has no unlit pictures: where its inits leave a button to the background (state 2), the
+/// later unlit slot is empty. Its Dolby ON/OFF become check boxes, the picture when checked.
+#[test]
+fn oem_buttons_have_no_unlit_pictures() {
+    let Some(data) = oem_data() else { return };
+    let menus = data.load_menus().unwrap();
+    let kind = |menu: i32, option: usize| menus.menu(menu).unwrap().options[option].kind.clone();
+    assert_eq!(
+        kind(1, 0),
+        OptionKind::Image {
+            images: [262, NO_IMAGE, 262]
+        }
+    );
+    assert_eq!(
+        kind(0, 4),
+        OptionKind::SubMenuImage {
+            images: [NO_IMAGE, 44],
+            menu: 1
+        }
+    );
+    assert_eq!(
+        kind(32, 3),
+        OptionKind::Image {
+            images: [5, NO_IMAGE, 5]
+        }
+    );
+    assert_eq!(
+        kind(10, 14),
+        OptionKind::CheckBox {
+            checked: false,
+            images: [NO_IMAGE, 15]
+        }
+    );
+    // The pause's quit question: YES.
+    assert_eq!(
+        kind(32, 6),
+        OptionKind::Image {
+            images: [9, NO_IMAGE, 9]
+        }
+    );
+    assert_eq!(
+        kind(26, 4),
+        OptionKind::Image {
+            images: [79, NO_IMAGE, 74]
+        }
+    );
+    // A real unlit picture stays: the controls' Turn left.
+    assert_eq!(
+        kind(13, 11),
+        OptionKind::Image {
+            images: [54, 54, 47]
+        }
+    );
 }
 
 /// OEM: one seat, no mirrors or film frame; its plates over the later inits, the later options

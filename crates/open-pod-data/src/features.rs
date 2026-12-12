@@ -8,6 +8,10 @@
 //!                                          └─ moves: options the adapter renumbered
 //! ```
 
+/// *Port:* the function OEM's CHANGE PLAYER NAME runs (its 206, later `DEC_CONC`): the focus to
+/// player 1's name box. Clear of the original's 256 function ids.
+pub const FOCUS_PLAYER_NAME: u16 = 256 + 206;
+
 /// Whether the release offers something.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Offer {

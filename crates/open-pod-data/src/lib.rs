@@ -18,7 +18,9 @@ mod source;
 mod track_ref;
 
 pub use error::DataError;
-pub use features::{Features, Offer, OptionMove, OptionState, Seats, StatePatch};
+pub use features::{
+    FOCUS_PLAYER_NAME, Features, Offer, OptionMove, OptionState, Seats, StatePatch,
+};
 pub use game_data::{
     CarEntry, FIXED_SOUNDS, GAME_TEXTS, GameData, Language, RecordTable, SETTINGS_FILE, TrackEntry,
 };
