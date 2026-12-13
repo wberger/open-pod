@@ -32,6 +32,16 @@ pub enum Seats {
     Two,
 }
 
+/// Where the Time Attack results of three laps and ghost runs lead.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ResultsExit {
+    /// Time Attack's menu, for the next run.
+    #[default]
+    TimeAttack,
+    /// The main menu, as free practice's.
+    MainMenu,
+}
+
 /// An option's state, as the menu file stores it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptionState {
@@ -87,6 +97,8 @@ pub struct Features {
     pub mirrors: Offer,
     /// The 3dfx build's frame around the intro and the outros.
     pub film_frame: Offer,
+    /// Where Time Attack's results lead.
+    pub results_exit: ResultsExit,
     /// Option states set after a menu's init.
     pub patches: Vec<StatePatch>,
     /// Options the adapter renumbered.

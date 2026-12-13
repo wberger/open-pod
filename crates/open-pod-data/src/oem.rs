@@ -17,7 +17,9 @@ use open_pod_formats::menu::{
     Align, Frame, Label, Links, Menu, MenuFile, MenuOption, NO_IMAGE, OptionKind,
 };
 
-use crate::{FOCUS_PLAYER_NAME, Features, Offer, OptionMove, OptionState, Seats, StatePatch};
+use crate::{
+    FOCUS_PLAYER_NAME, Features, Offer, OptionMove, OptionState, ResultsExit, Seats, StatePatch,
+};
 
 /// No sound on activation.
 const NO_SOUND: i32 = -1;
@@ -30,6 +32,7 @@ const SCREENS: &[(i32, &str)] = &[
     (4, "FCSNGL"),
     (5, "FCGHST"),
     (6, "FCFRN"),
+    (3, "FCTMCK"),
     (7, "FCTMCK"),
     (8, "OPTIO"),
     (10, "OPTIO"),
@@ -115,6 +118,15 @@ const OPTIONS: i32 = 10;
 /// moves past the later options.
 const CHANGE_NAME: usize = 8;
 
+/// The three laps results: OEM pages them on menu 7 (variable 38: 0, 10, 100); the later
+/// editions keep page 0 on 7, whose OK opens menu 3 for the rest.
+const THREE_LAPS_RESULTS: i16 = 7;
+const THREE_LAPS_MORE: i16 = 3;
+const THREE_LAPS_MORE_NAME: &str = "FC TA3LAPS 2eme";
+const THREE_LAPS_PAGE_VARIABLE: i32 = 38;
+/// Menu 7's statistics picture, behind pages 10 and 100.
+const STATISTICS_PICTURE: i32 = 3;
+
 /// An option hidden state, as the menu file stores it.
 const HIDDEN: i32 = -1;
 
@@ -157,6 +169,7 @@ pub(crate) fn features(menus: &MenuFile) -> Features {
         seats: Seats::One,
         mirrors: Offer::Absent,
         film_frame: Offer::Absent,
+        results_exit: ResultsExit::MainMenu,
         patches,
         moves,
     };
@@ -210,6 +223,48 @@ pub(crate) fn number_as_later(file: &mut MenuFile) {
             }
         }
     }
+    split_three_laps_results(file);
+}
+
+/// Menu 7's pager moves to a new menu 3 over the statistics; 7 keeps page 0 with a button to it.
+///
+/// ```text
+/// OEM:    7 [OK: pages 0 → 10 → 100]
+/// later:  7 [OK: page 0] ──▶ 3 [OK: pages 10 → 100], statistics behind
+/// ```
+fn split_three_laps_results(file: &mut MenuFile) {
+    let Some(results) = file.menus.iter_mut().find(|m| m.id == THREE_LAPS_RESULTS) else {
+        return;
+    };
+    let pager = results.options[0].clone();
+    let OptionKind::Poly(poly) = &pager.kind else {
+        return;
+    };
+    if poly.variable != THREE_LAPS_PAGE_VARIABLE {
+        return;
+    }
+    // Page 0's pictures, unlit and lit (values 0, 1), and its function.
+    let image = |value: i32| {
+        poly.values
+            .iter()
+            .find(|v| v.value == value)
+            .map_or(NO_IMAGE, |v| v.image)
+    };
+    let ok = &mut results.options[0];
+    ok.kind = OptionKind::SubMenuImage {
+        images: [image(0), image(1)],
+        menu: i32::from(THREE_LAPS_MORE),
+    };
+    ok.activate = poly.values.first().map_or(0, |v| v.function);
+    let more = Menu {
+        name: THREE_LAPS_MORE_NAME.to_owned(),
+        id: THREE_LAPS_MORE,
+        init: results.init,
+        previous: i32::from(THREE_LAPS_RESULTS),
+        background: STATISTICS_PICTURE,
+        options: vec![pager],
+    };
+    file.menus.push(more);
 }
 
 /// An option nothing draws, hits or reaches.

@@ -5,8 +5,8 @@
 //! and pass with a notice when it is unset.
 
 use open_pod_data::{
-    DirSource, FOCUS_PLAYER_NAME, GameData, Language, Offer, OptionState, RecordTable, Seats,
-    StatePatch,
+    DirSource, FOCUS_PLAYER_NAME, GameData, Language, Offer, OptionState, RecordTable, ResultsExit,
+    Seats, StatePatch,
 };
 use open_pod_formats::menu::{NO_IMAGE, OptionKind};
 use open_pod_formats::{AssetVariant, Edition};
@@ -150,6 +150,38 @@ fn oem_buttons_have_no_unlit_pictures() {
             images: [54, 54, 47]
         }
     );
+}
+
+/// OEM's three laps results are one menu, 7, paging over the statistics; the later ones keep
+/// page 0 on 7 and its OK opens menu 3, the statistics picture behind. OEM's results end on the
+/// main menu.
+#[test]
+fn oem_three_laps_results_take_the_later_menus() {
+    let Some(data) = oem_data() else { return };
+    let menus = data.load_menus().unwrap();
+    let results = menus.menu(7).unwrap();
+    assert_eq!(
+        (&results.options[0].kind, results.options[0].activate),
+        (
+            &OptionKind::SubMenuImage {
+                images: [1, 2],
+                menu: 3
+            },
+            153
+        )
+    );
+    let more = menus.menu(3).unwrap();
+    assert_eq!(
+        (more.init, more.background, more.previous),
+        (Some(149), 3, 7)
+    );
+    assert!(matches!(&more.options[0].kind, OptionKind::Poly(poly) if poly.variable == 38));
+    let pictures = data
+        .load_menu_screen(Language::English, 3)
+        .unwrap()
+        .unwrap();
+    assert!(pictures.iter().any(|p| p.id == 3 && p.width == 640));
+    assert_eq!(data.features().unwrap().results_exit, ResultsExit::MainMenu);
 }
 
 /// OEM: one seat, no mirrors or film frame; its plates over the later inits, the later options

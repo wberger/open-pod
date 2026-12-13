@@ -5,7 +5,7 @@
 //! race mode ─ Time Attack ─ tracks ─ OK ─ Time Attack menu ─ GO ─ cars ─ race
 //! ```
 
-use open_pod_data::Seats;
+use open_pod_data::{ResultsExit, Seats};
 use open_pod_formats::menu::OptionKind;
 use open_pod_physics::RunKind;
 
@@ -274,7 +274,7 @@ impl FrontEnd {
         }
     }
 
-    /// `FC_GHOST_OK`: page 0's buttons go for page 10, then 100, then Time Attack's menu.
+    /// `FC_GHOST_OK`: page 0's buttons go for page 10, then 100, then out.
     fn turn_ghost_results(&mut self) {
         match self.poly[GHOST_PAGE_VARIABLE] {
             0 => {
@@ -287,13 +287,13 @@ impl FrontEnd {
             _ => {
                 self.poly[GHOST_PAGE_VARIABLE] = 0;
                 self.restart_turns();
-                self.enter(TIME_ATTACK);
+                self.leave_results();
             }
         }
     }
 
-    /// `FC_TA3LAPS_OK`: from page 0 its sub-menu, 3, shows page 10; then 100; then Time Attack's
-    /// menu for the next run.
+    /// `FC_TA3LAPS_OK`: from page 0 its sub-menu, 3, shows page 10; then 100; then out, for the
+    /// next run.
     fn turn_three_laps_results(&mut self) -> Flow {
         let page = &mut self.poly[THREE_LAPS_PAGE_VARIABLE];
         match *page {
@@ -304,10 +304,18 @@ impl FrontEnd {
             RECORDS_PAGE => *page = ALL_TIME_PAGE,
             _ => {
                 *page = 0;
-                self.enter(TIME_ATTACK);
+                self.leave_results();
             }
         }
         Flow::Handled
+    }
+
+    /// Three laps' and ghosts' results left: Time Attack's menu, or the release's main menu.
+    fn leave_results(&mut self) {
+        match self.catalog.features.results_exit {
+            ResultsExit::TimeAttack => self.enter(TIME_ATTACK),
+            ResultsExit::MainMenu => self.enter(TOP_MENU),
+        }
     }
 
     /// The page a Time Attack results menu shows, by its page variable.
@@ -447,5 +455,46 @@ impl FrontEnd {
         if let OptionKind::Image { images } = &mut self.option_mut(option).kind {
             images[1..].copy_from_slice(&pictures);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::navigation::tests::{click, oem_front_end};
+
+    /// The results' OK, poly button or sub-menu button.
+    const OK: usize = 0;
+
+    /// OEM's three laps: page 0 on menu 7, pages 10 and 100 on the statistics (menu 3, from the
+    /// adapter), then the main menu.
+    #[test]
+    fn oem_three_laps_end_on_the_main_menu() {
+        let Some(mut fe) = oem_front_end() else {
+            return;
+        };
+        fe.mode = GameMode::TimeAttack(Some(AttackRun::ThreeLaps));
+        fe.enter(THREE_LAPS_RESULTS);
+        click(&mut fe, OK);
+        assert_eq!(fe.menu_id(), THREE_LAPS_MORE);
+        assert_eq!(fe.frame().sprites[0].id, FREE_STATISTICS_PICTURE);
+        click(&mut fe, OK);
+        assert_eq!(fe.poly[THREE_LAPS_PAGE_VARIABLE], ALL_TIME_PAGE);
+        click(&mut fe, OK);
+        assert_eq!(fe.menu_id(), TOP_MENU);
+    }
+
+    /// OEM's ghost results end on the main menu too.
+    #[test]
+    fn oem_ghost_results_end_on_the_main_menu() {
+        let Some(mut fe) = oem_front_end() else {
+            return;
+        };
+        fe.mode = GameMode::TimeAttack(Some(AttackRun::Ghosts));
+        fe.enter(GHOST_RESULTS);
+        for _ in 0..3 {
+            click(&mut fe, OK);
+        }
+        assert_eq!(fe.menu_id(), TOP_MENU);
     }
 }
