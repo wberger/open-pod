@@ -2,6 +2,8 @@
 use std::env;
 use std::path::{Path, PathBuf};
 
+use open_pod_formats::Edition;
+
 /// Environment variable that points at the game's `DATA` directory.
 pub const DATA_DIR_ENV: &str = "OPEN_POD_DATA_DIR";
 
@@ -107,6 +109,18 @@ pub fn locate_save_dir(explicit: Option<&Path>) -> Option<PathBuf> {
     }
 }
 
+/// OEM's saves' subfolder: its cars, tracks and menus differ too much to share any file.
+const OEM_SAVE_DIR_NAME: &str = "oem";
+
+/// An edition's saves in the save folder: the later editions' at its root, OEM's apart.
+#[must_use]
+pub fn edition_save_dir(root: &Path, edition: Edition) -> PathBuf {
+    match edition {
+        Edition::Retail => root.to_path_buf(),
+        Edition::Oem => root.join(OEM_SAVE_DIR_NAME),
+    }
+}
+
 /// The save folder by precedence: explicit, the variable, the system's data folder.
 fn choose_save_dir(
     explicit: Option<&Path>,
@@ -209,5 +223,13 @@ mod tests {
             Some(system.join(SAVE_DIR_NAME))
         );
         assert_eq!(choose(None, None, None), None);
+    }
+
+    /// The editions save apart: the later ones at the root, OEM in a subfolder.
+    #[test]
+    fn the_editions_save_apart() {
+        let root = PathBuf::from("saves");
+        assert_eq!(edition_save_dir(&root, Edition::Retail), root);
+        assert_eq!(edition_save_dir(&root, Edition::Oem), root.join("oem"));
     }
 }

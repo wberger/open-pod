@@ -157,11 +157,14 @@ You can change it with `--save-dir DIR` or `OPEN_POD_SAVE_DIR`.
 
 | File | Contents |
 |---|---|
-| `settings.toml` | options, graphics, last track, car, cameras, unlocked mirrored tracks, the `DATA` folder chosen at the first start |
+| `data.toml` | the `DATA` folder chosen at the first start |
+| `settings.toml` | options, graphics, last track, car, cameras, unlocked mirrored tracks |
 | `controls.toml` | key and gamepad bindings |
 | `RECORDS/`, `FANTOME/`, `Params/`, `ChShip/` | best times, ghosts, car setups, championship saves |
 | `Export/`, `Load/` | exported ghosts, ghosts to import |
 | `BINARY/SCRIPTS/` | the car lists after a car swap |
+
+POD OEM's saves go to the subfolder `oem/`, all files but `data.toml`: the editions share none.
 
 The menus write `settings.toml` and `controls.toml`. You can edit them by hand while the game
 is closed. A broken `settings.toml` falls back to the defaults.

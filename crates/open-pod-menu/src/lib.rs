@@ -83,5 +83,5 @@ pub use results::{
     SecondResult,
 };
 pub use sessions::{NetNotice, NetRequest, Role, SessionRow, Transport};
-pub use settings_file::{SettingsError, data_dir_in_settings};
+pub use settings_file::{SettingsError, data_dir_in_settings, data_dir_toml};
 pub use track_info::{TrackInfoTexts, TrackRecordsRequest};

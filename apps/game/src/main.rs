@@ -52,7 +52,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::Parser;
 use open_pod_data::{
-    DirSource, GameData, Language, SAVE_DIR_ENV, SETTINGS_FILE, TrackDirection, data_dir_of,
+    DirSource, GameData, Language, SAVE_DIR_ENV, TrackDirection, data_dir_of, edition_save_dir,
     locate_data_dir, locate_save_dir,
 };
 use open_pod_formats::car::CarSettings;
@@ -286,8 +286,7 @@ fn data_dir(cli: &Cli, saves: Option<&Path>) -> Result<DataDir> {
     }
 
     let kept = saves
-        .and_then(|saves| std::fs::read_to_string(saves.join(SETTINGS_FILE)).ok())
-        .and_then(|text| open_pod_menu::data_dir_in_settings(&text))
+        .and_then(data_picker::remembered_data_dir)
         .and_then(|path| data_dir_of(&path));
     if let Some(data) = kept {
         return Ok(DataDir::Found(data));
@@ -295,6 +294,34 @@ fn data_dir(cli: &Cli, saves: Option<&Path>) -> Result<DataDir> {
 
     let data = data_picker::pick_data_dir().context(NO_DATA)?;
     Ok(DataDir::Chosen(data))
+}
+
+/// The game's data, saving to its edition's part of the save folder; the chosen `DATA` folder
+/// remembered at the save folder's root.
+fn game_data(root: PathBuf, saves: Option<PathBuf>, data_dir: &DataDir) -> GameData<DirSource> {
+    let mut data = GameData::new(DirSource::new(root));
+    if let (Some(saves), DataDir::Chosen(path)) = (&saves, &data_dir) {
+        data_picker::remember_data_dir(saves, path);
+    }
+    let saves = saves
+        .map(|root| edition_save_dir(&root, data.edition()))
+        .filter(|dir| match std::fs::create_dir_all(dir) {
+            Ok(()) => true,
+            Err(error) => {
+                log::warn!("save folder {}: {error}", dir.display());
+                false
+            }
+        });
+    match saves {
+        Some(saves) => {
+            log::info!("saving to {}", saves.display());
+            data = data.with_saves(DirSource::new(saves));
+        }
+        None => {
+            log::warn!("no save folder: pass --save-dir or set {SAVE_DIR_ENV}; nothing is saved");
+        }
+    }
+    data
 }
 
 fn main() -> Result<()> {
@@ -306,16 +333,7 @@ fn main() -> Result<()> {
     let root = match &data_dir {
         DataDir::Found(path) | DataDir::Chosen(path) => path.clone(),
     };
-    let mut data = GameData::new(DirSource::new(root));
-    match saves {
-        Some(saves) => {
-            log::info!("saving to {}", saves.display());
-            data = data.with_saves(DirSource::new(saves));
-        }
-        None => {
-            log::warn!("no save folder: pass --save-dir or set {SAVE_DIR_ENV}; nothing is saved");
-        }
-    }
+    let data = game_data(root, saves, &data_dir);
 
     let mut builder = raylib::init();
     builder
@@ -344,10 +362,7 @@ fn main() -> Result<()> {
         pads: &mut pads,
         cheats: RaceCheats::default(),
     };
-    let mut settings = menus::settings(&data, &cli, &speakers)?;
-    if let DataDir::Chosen(path) = data_dir {
-        settings.data = Some(path);
-    }
+    let settings = menus::settings(&data, &cli, &speakers)?;
     menus::save_settings(&data, &settings);
     let mut display = display::Display::new(&cli, open_pod_menu::Resolution::new(WIDTH, HEIGHT));
     display.apply(&mut rl, &settings.graphics);

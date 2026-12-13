@@ -36,7 +36,7 @@
 //!
 //! A value left out keeps the one the file is read over.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use open_pod_data::Language;
 use open_pod_physics::{CameraMode, DamageMode, Difficulty};
@@ -196,7 +196,7 @@ enum DolbyFile {
 }
 
 /// Only the data folder, read before the game data is: the rest may not parse yet.
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct DataOnly {
     data: Option<String>,
 }
@@ -207,6 +207,12 @@ pub fn data_dir_in_settings(text: &str) -> Option<PathBuf> {
         .ok()?
         .data
         .map(PathBuf::from)
+}
+
+/// A file keeping only the `DATA` folder; `None` if its path is not UTF-8.
+pub fn data_dir_toml(data: &Path) -> Option<String> {
+    let data = Some(data.to_str()?.to_owned());
+    toml::to_string(&DataOnly { data }).ok()
 }
 
 impl Settings {
