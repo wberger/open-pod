@@ -21,6 +21,7 @@ use open_pod_physics::{DamageMode, Input, RunKind};
 use raylib::prelude::*;
 
 use crate::Racer;
+use crate::bench::{self, Section};
 use crate::cheats::{RaceCheats, Screenshots};
 use crate::cli::Cli;
 use crate::display::Display;
@@ -530,6 +531,9 @@ impl RaceLoop {
         let net_race = (setup.network.as_ref())
             .map(|net| NetRace::new(net.racers.len(), net.mine.clone(), net.route.clone()));
 
+        if host.cli.bench.is_some() {
+            bench::start();
+        }
         let started = Instant::now();
         Ok(Self {
             session,
@@ -559,12 +563,18 @@ impl RaceLoop {
             if let Some(stop) = self.leave_or_pause(host)? {
                 return Ok(stop);
             }
+            let frame_started = Instant::now();
             let now = Instant::now();
             let measured = (now - self.last).as_micros() as u64;
             self.last = now;
-            let frame_micros = (self.snap.as_mut()).map_or(measured, |snap| snap.snap(measured));
+            let frame_micros = if bench::running() {
+                bench::FRAME_MICROS
+            } else {
+                (self.snap.as_mut()).map_or(measured, |snap| snap.snap(measured))
+            };
 
-            let Some(driving) = self.handle_input(host, renderer, restart_held) else {
+            let input = || self.handle_input(host, renderer, restart_held);
+            let Some(driving) = bench::time(Section::Input, input) else {
                 return Ok(Stop::Restart);
             };
             let ticks = self.session.ticks;
@@ -576,7 +586,12 @@ impl RaceLoop {
                 alpha: self.session.interpolation_alpha(),
             });
             self.present(host, renderer, loading);
+            bench::add(Section::Frame, frame_started.elapsed());
+            bench::frame_end();
             if self.capture(host)? {
+                if let Some(path) = &host.cli.bench {
+                    bench::finish(path)?;
+                }
                 break;
             }
         }
@@ -716,8 +731,23 @@ impl RaceLoop {
             }
             // Ctrl+Y held: the race waits on the grid.
             _ if restart_held => {}
-            _ => self.session.frame(driving, frame_micros),
+            _ => bench::time(Section::Physics, || {
+                self.session.frame(driving, frame_micros);
+            }),
         }
+        bench::time(Section::AfterTicks, || {
+            self.after_ticks(host, renderer, frame_micros);
+        });
+        None
+    }
+
+    /// What follows the ticks: the rumble, the sounds, the cars' light and trails, the HUD, the mirror.
+    fn after_ticks(
+        &mut self,
+        host: &mut RaceHost<'_, '_>,
+        renderer: &mut RaceRenderer,
+        frame_micros: u64,
+    ) {
         self.play_rumble(host.peripherals.pads);
         let speakers = host.peripherals.speakers;
         if let Some(audio) = &mut self.session.audio {
@@ -732,7 +762,6 @@ impl RaceLoop {
         self.hud.update(&mut self.session, frame_micros);
         let frame = Duration::from_micros(frame_micros);
         renderer.rear.step(frame.as_secs_f32());
-        None
     }
 
     /// The rumble due, on each view's player's pads; none when switched off.
@@ -760,7 +789,12 @@ impl RaceLoop {
         renderer: &mut RaceRenderer,
         loading: Option<&Loading>,
     ) {
-        let seconds = self.started.elapsed().as_secs_f32();
+        // A benchmark's scene moves with its ticks, so every run draws the same.
+        let seconds = if bench::running() {
+            Duration::from_micros(u64::from(self.session.ticks) * bench::FRAME_MICROS).as_secs_f32()
+        } else {
+            self.started.elapsed().as_secs_f32()
+        };
         match (loading, host.menus.as_deref_mut()) {
             (Some(loading), Some(menus)) if self.net_race.is_some() && !menus.racing() => {
                 menus.draw_waiting(host.rl, host.thread, loading);
