@@ -21,6 +21,7 @@ use open_pod_physics::{DamageMode, Input, RunKind};
 use raylib::prelude::*;
 
 use crate::Racer;
+use crate::bench::{self, Section};
 use crate::cheats::{RaceCheats, Screenshots};
 use crate::cli::Cli;
 use crate::frame_stats::{FrameStats, Phase, Scene};
@@ -453,6 +454,9 @@ impl RaceLoop {
         if let (Some(loading), Some(menus)) = (loading, host.menus.as_deref_mut()) {
             menus.fill_loading(host.rl, host.thread, loading);
         }
+        if host.cli.bench.is_some() {
+            bench::start();
+        }
         let started = Instant::now();
         Ok(Self {
             session,
@@ -480,18 +484,29 @@ impl RaceLoop {
             if let Some(stop) = self.leave_or_pause(host)? {
                 return Ok(stop);
             }
+            let frame_started = Instant::now();
             let now = Instant::now();
-            let frame_micros = (now - self.last).as_micros() as u64;
+            let frame_micros = if bench::running() {
+                bench::FRAME_MICROS
+            } else {
+                (now - self.last).as_micros() as u64
+            };
             self.last = now;
 
-            let Some(driving) = self.handle_input(host, renderer, restart_held) else {
+            let input = || self.handle_input(host, renderer, restart_held);
+            let Some(driving) = bench::time(Section::Input, input) else {
                 return Ok(Stop::Restart);
             };
             if let Some(stop) = self.step(host, renderer, &driving, frame_micros, *restart_held) {
                 return Ok(stop);
             }
             self.present(host, renderer, loading);
+            bench::add(Section::Frame, frame_started.elapsed());
+            bench::frame_end();
             if self.capture(host)? {
+                if let Some(path) = &host.cli.bench {
+                    bench::finish(path)?;
+                }
                 break;
             }
         }
@@ -621,8 +636,23 @@ impl RaceLoop {
             }
             // Ctrl+Y held: the race waits on the grid.
             _ if restart_held => {}
-            _ => self.session.frame(driving, frame_micros),
+            _ => bench::time(Section::Physics, || {
+                self.session.frame(driving, frame_micros);
+            }),
         }
+        bench::time(Section::AfterTicks, || {
+            self.after_ticks(host, renderer, frame_micros);
+        });
+        None
+    }
+
+    /// What follows the ticks: the sounds, the cars' light and trails, the HUD, the mirror.
+    fn after_ticks(
+        &mut self,
+        host: &mut RaceHost<'_, '_>,
+        renderer: &mut RaceRenderer,
+        frame_micros: u64,
+    ) {
         let speakers = host.peripherals.speakers;
         if let Some(audio) = &mut self.session.audio {
             for command in audio.drain() {
@@ -635,7 +665,6 @@ impl RaceLoop {
         renderer.update_trails(&self.session);
         self.hud.update(&mut self.session, frame_micros);
         renderer.rear.step(frame_micros as f32 / MICROS_PER_SECOND);
-        None
     }
 
     /// The frame on the screen. A session's race stays on the loading screen until every
@@ -646,7 +675,12 @@ impl RaceLoop {
         renderer: &mut RaceRenderer,
         loading: Option<&Loading>,
     ) {
-        let seconds = self.started.elapsed().as_micros() as f32 / MICROS_PER_SECOND;
+        // A benchmark's scene moves with its ticks, so every run draws the same.
+        let seconds = if bench::running() {
+            (u64::from(self.session.ticks) * bench::FRAME_MICROS) as f32 / MICROS_PER_SECOND
+        } else {
+            self.started.elapsed().as_micros() as f32 / MICROS_PER_SECOND
+        };
         match (loading, host.menus.as_deref_mut()) {
             (Some(loading), Some(menus)) if self.net_race.is_some() && !menus.racing() => {
                 menus.draw_waiting(host.rl, host.thread, loading);

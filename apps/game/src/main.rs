@@ -2,6 +2,7 @@
 //! POD, rebuilt. First step: drive a car around a track with the original physics.
 
 mod audio;
+mod bench;
 mod carry;
 mod championship_files;
 mod cheats;

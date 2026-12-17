@@ -120,6 +120,11 @@ pub(crate) struct Cli {
     #[arg(long, value_name = "TICKS", requires = "screenshot")]
     pub(crate) screenshot_every: Option<u32>,
 
+    /// Testing: with --race and --drive-ticks, one frame per tick at a fixed frame time; each
+    /// section's time per frame written to this file.
+    #[arg(long, value_name = "FILE", requires_all = ["race", "drive_ticks"])]
+    pub(crate) bench: Option<PathBuf>,
+
     /// Testing: draw the race without its HUD, e.g. for clean screenshots.
     #[arg(long, value_enum, default_value_t = HudVisibility::Shown)]
     pub(crate) hud: HudVisibility,

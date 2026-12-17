@@ -27,6 +27,7 @@ use open_pod_physics::{
 };
 
 use crate::audio::RaceAudio;
+use crate::bench::{self, Section};
 use crate::correction::Correction;
 use crate::countdown::Beat;
 use crate::ghosts::Ghosts;
@@ -513,17 +514,21 @@ impl Session {
             .map(|car| car.parts[CHASSIS].pos)
             .collect();
         let steered = self.pilot_controls();
-        for (racer, steered) in steered.into_iter().enumerate() {
-            let human = &mut self.humans[racer];
-            let (input, analog) = (human.latch.take(), human.latch.analog());
-            match steered {
-                Some(controls) => self.cars[racer].tick_steered(controls, &self.world, TICK_DT),
-                None => self.cars[racer].tick_with(input, analog, &self.world, TICK_DT),
+        bench::time(Section::Humans, || {
+            for (racer, steered) in steered.into_iter().enumerate() {
+                let human = &mut self.humans[racer];
+                let (input, analog) = (human.latch.take(), human.latch.analog());
+                match steered {
+                    Some(controls) => {
+                        self.cars[racer].tick_steered(controls, &self.world, TICK_DT);
+                    }
+                    None => self.cars[racer].tick_with(input, analog, &self.world, TICK_DT),
+                }
+                self.run_crossings(racer);
             }
-            self.run_crossings(racer);
-        }
-        self.pilots_follow(&before);
-        self.drive_rivals(Drivers::All);
+            self.pilots_follow(&before);
+        });
+        bench::time(Section::Rivals, || self.drive_rivals(Drivers::All));
         for car in &mut self.cars {
             let _ = car.repair(&self.world, TICK_DT);
         }

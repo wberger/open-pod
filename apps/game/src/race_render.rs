@@ -23,6 +23,7 @@ use open_pod_render::{
 };
 use raylib::prelude::*;
 
+use crate::bench::{self, Section};
 use crate::cheats::Labels;
 use crate::frame_stats::{FrameStats, Phase, Scene};
 use crate::headlights::Headlights;
@@ -388,16 +389,18 @@ impl RaceRenderer {
         let layout = ScreenLayout::of(session.viewers.len(), self.split);
         let viewports = open_pod_render::views(layout, screen);
 
-        let dt = self.animate(session, seconds);
+        let dt = bench::time(Section::Animate, || self.animate(session, seconds));
         let headlights = self.headlights.burning(session.shown_poses().into_iter());
         let lamps: Vec<Headlight> = headlights.iter().map(|&(_, lamp)| lamp).collect();
         self.track.set_headlights(&lamps);
-        self.light_cars(session, &headlights);
+        bench::time(Section::Lighting, || self.light_cars(session, &headlights));
 
         let fov = open_pod_render::game_fov_degrees(self.profile);
-        let shots: Vec<Shot> = (viewports.iter().enumerate())
-            .map(|(k, &viewport)| self.view_shot(rl, session, k, viewport, screen.1, dt))
-            .collect();
+        let shots: Vec<Shot> = bench::time(Section::Shots, || {
+            (viewports.iter().enumerate())
+                .map(|(k, &viewport)| self.view_shot(rl, session, k, viewport, screen.1, dt))
+                .collect()
+        });
         let rear = self.rear_shot(session, screen, fov);
         let names = match labels {
             Labels::On if shots.len() == 1 => label_points(rl, session, &shots[0]),
@@ -409,20 +412,29 @@ impl RaceRenderer {
         d.clear_background(clear);
         for (k, shot) in shots.iter().enumerate() {
             // Cars and objects in this view's light (their highlight follows its camera).
-            let forward = camera_forward(&shot.camera);
-            self.view_cars(forward);
-            self.track.set_object_view(SpecularView::Along(forward));
-            self.draw_view(&mut d, session, k, shot, screen, seconds);
+            bench::time(Section::Lighting, || {
+                let forward = camera_forward(&shot.camera);
+                self.view_cars(forward);
+                self.track.set_object_view(SpecularView::Along(forward));
+            });
+            bench::time(Section::Views, || {
+                self.draw_view(&mut d, session, k, shot, screen, seconds);
+            });
         }
         if let Some((frame, shot)) = &rear {
             // The box: black, and its depth cleared, so the views' depth does not hide the
             // mirror's picture (a scissored clear).
             d.begin_scissor_mode(frame.x, frame.y, frame.width, frame.height)
                 .clear_background(Color::BLACK);
-            self.draw_view(&mut d, session, 0, shot, screen, seconds);
+            bench::time(Section::Views, || {
+                self.draw_view(&mut d, session, 0, shot, screen, seconds);
+            });
         }
-        hud.draw(&mut d, &viewports, session, &names);
+        bench::time(Section::Hud, || {
+            hud.draw(&mut d, &viewports, session, &names);
+        });
         stats.mark(Scene::Race, Phase::Draw);
+        bench::time(Section::Swap, move || drop(d));
     }
 
     /// A view's shot: its camera, lens flare, wrong-way sign and whether its own car shows.
