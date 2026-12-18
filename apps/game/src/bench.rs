@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! *Port:* `--bench FILE`: a repeatable race benchmark. One frame per tick at a fixed frame time,
-//! so every run draws the same frames from the same places; each section's time per frame is
-//! kept after a warm-up and written to `FILE` with the machine's description.
+//! *Port:* `--bench FILE`: repeatable benchmarks of a race, a race with rollbacks (`net.rs`) and
+//! the menus (`menu.rs`). Every frame stands for the same time, so every run draws the same
+//! frames; each section's time per frame is kept after a warm-up and written to `FILE` with the
+//! machine's description. `suite.rs` runs them all.
 //!
 //! ```text
-//!  frame ─ Input ─ Physics (Humans, Rivals) ─ AfterTicks ─ Animate ─ Shots ─ Lighting
-//!        ─ Views ─ Hud ─ Swap ─▶ next frame          (Frame: the whole of it)
+//!  race ─ Input ─ Physics (Humans, Rivals) ─ AfterTicks ─ Animate ─ Shots ─ Lighting ─ Views ─ Hud ─┐
+//!                 NetFrame (Restore, Again, Snapshot, Checksum)                                     ├─ Swap
+//!  menu ─ MenuUpdate ─ MenuFrame ─ MenuLoad ─ MenuDraw ─ MenuViews ─────────────────────────────────┘
+//!  Frame: the whole of it.    Gpu: what the GPU took for the frame's drawing, beside it.
 //! ```
+
+mod gl;
+mod machine;
+pub(crate) mod menu;
+pub(crate) mod net;
+pub(crate) mod suite;
 
 use std::cell::RefCell;
 use std::fmt::Write as _;
@@ -15,13 +24,20 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
-/// A frame's time: exactly one tick (`TICK_DT` is 1092 units of 1/65 ms).
+use gl::GpuTimer;
+pub(crate) use machine::Screen;
+
+/// A race frame's time: exactly one tick (`TICK_DT` is 1092 units of 1/65 ms).
 pub(crate) const FRAME_MICROS: u64 = 16_800;
 
 /// Frames left out at the start: shaders compile and caches fill.
-const WARM_UP_FRAMES: usize = 120;
+pub(crate) const WARM_UP_FRAMES: usize = 120;
 
-/// Where a frame's time goes. Sections may nest: `Humans` and `Rivals` are part of `Physics`.
+/// A frame longer than this misses 60 Hz.
+const BUDGET_MICROS: f64 = 1e6 / 60.0;
+
+/// Where a frame's time goes. Sections may nest: `Humans` and `Rivals` are part of `Physics`, and
+/// of `Again` when ticks run again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Section {
     /// Controls, view keys, codes.
@@ -32,6 +48,16 @@ pub(crate) enum Section {
     Humans,
     /// The computer drivers and their cars.
     Rivals,
+    /// A network race's frame: the messages, the rollback, the ticks due.
+    NetFrame,
+    /// The race kept before each tick, in case its guesses are wrong.
+    Snapshot,
+    /// The race put back to before a wrong guess.
+    Restore,
+    /// The ticks run again after it, with their snapshots.
+    Again,
+    /// The race's digest, once a second.
+    Checksum,
     /// The sounds, trails, HUD and mirror after the ticks.
     AfterTicks,
     /// Animations and decorations placed.
@@ -44,47 +70,94 @@ pub(crate) enum Section {
     Views,
     /// The HUD drawn.
     Hud,
+    /// The front end's input and animations.
+    MenuUpdate,
+    /// The menu's pictures, texts and border listed.
+    MenuFrame,
+    /// Pictures, models and tracks loaded: frames that stall.
+    MenuLoad,
+    /// The menu's 2-D drawn.
+    MenuDraw,
+    /// The menu's 3-D views drawn.
+    MenuViews,
     /// The frame handed to the GPU: `EndDrawing`, V-Sync off.
     Swap,
     /// The whole frame.
     Frame,
 }
 
-const SECTIONS: [Section; 12] = [
+const SECTIONS: [Section; 22] = [
     Section::Input,
     Section::Physics,
     Section::Humans,
     Section::Rivals,
+    Section::NetFrame,
+    Section::Snapshot,
+    Section::Restore,
+    Section::Again,
+    Section::Checksum,
     Section::AfterTicks,
     Section::Animate,
     Section::Shots,
     Section::Lighting,
     Section::Views,
     Section::Hud,
+    Section::MenuUpdate,
+    Section::MenuFrame,
+    Section::MenuLoad,
+    Section::MenuDraw,
+    Section::MenuViews,
     Section::Swap,
     Section::Frame,
 ];
 
 /// The frames' sections, while benchmarking.
 struct Recorder {
-    /// This frame's time per section.
-    frame: [Duration; SECTIONS.len()],
+    /// What each frame stands for, in microseconds.
+    frame_micros: u64,
+    /// This frame's time per section; `None` where it has not run.
+    frame: [Option<Duration>; SECTIONS.len()],
     /// Every frame's, after the warm-up, in microseconds.
-    frames: Vec<[f64; SECTIONS.len()]>,
+    frames: Vec<[Option<f64>; SECTIONS.len()]>,
     seen: usize,
+    /// The GPU's times, if the driver tells them, after the warm-up, in microseconds.
+    timer: Option<GpuTimer>,
+    gpu: Vec<f64>,
+    /// What else the report tells, as `name: value`.
+    notes: Vec<(&'static str, String)>,
+}
+
+impl Recorder {
+    /// The GPU times known by now.
+    fn collect(&mut self, wait: gl::Wait) {
+        let Some(timer) = &mut self.timer else { return };
+        for (frame, time) in timer.take(wait) {
+            if frame >= WARM_UP_FRAMES {
+                self.gpu.push(micros(time));
+            }
+        }
+    }
 }
 
 thread_local! {
     static RECORDER: RefCell<Option<Recorder>> = const { RefCell::new(None) };
 }
 
-/// Starts recording.
-pub(crate) fn start() {
+/// Starts recording frames that stand for `frame_micros` each. The window is open.
+pub(crate) fn start(frame_micros: u64) {
+    let timer = GpuTimer::new();
+    if timer.is_none() {
+        log::warn!("the driver does not time the GPU");
+    }
     RECORDER.with_borrow_mut(|recorder| {
         *recorder = Some(Recorder {
-            frame: [Duration::ZERO; SECTIONS.len()],
+            frame_micros,
+            frame: [None; SECTIONS.len()],
             frames: Vec::new(),
             seen: 0,
+            timer,
+            gpu: Vec::new(),
+            notes: Vec::new(),
         });
     });
 }
@@ -92,6 +165,44 @@ pub(crate) fn start() {
 /// Whether a benchmark runs.
 pub(crate) fn running() -> bool {
     RECORDER.with_borrow(Option::is_some)
+}
+
+/// The time the frames so far stand for; `None` without a benchmark.
+pub(crate) fn elapsed() -> Option<Duration> {
+    RECORDER.with_borrow(|recorder| {
+        let recorder = recorder.as_ref()?;
+        let micros = recorder.seen as u64 * recorder.frame_micros;
+        Some(Duration::from_micros(micros))
+    })
+}
+
+/// Tells the report something besides the times.
+pub(crate) fn note(name: &'static str, value: String) {
+    RECORDER.with_borrow_mut(|recorder| {
+        if let Some(recorder) = recorder {
+            recorder.notes.push((name, value));
+        }
+    });
+}
+
+/// The frame's drawing starts: the GPU is timed from here to [`gpu_end`].
+pub(crate) fn gpu_begin() {
+    RECORDER.with_borrow_mut(|recorder| {
+        if let Some(recorder) = recorder
+            && let Some(timer) = &mut recorder.timer
+        {
+            timer.begin(recorder.seen);
+        }
+    });
+}
+
+/// The frame's drawing is handed over.
+pub(crate) fn gpu_end() {
+    RECORDER.with_borrow_mut(|recorder| {
+        if let Some(timer) = recorder.as_mut().and_then(|r| r.timer.as_mut()) {
+            timer.end();
+        }
+    });
 }
 
 /// Runs `f`, its time added to `section` when benchmarking.
@@ -109,7 +220,7 @@ pub(crate) fn time<R>(section: Section, f: impl FnOnce() -> R) -> R {
 pub(crate) fn add(section: Section, spent: Duration) {
     RECORDER.with_borrow_mut(|recorder| {
         if let Some(recorder) = recorder {
-            recorder.frame[section as usize] += spent;
+            *recorder.frame[section as usize].get_or_insert_default() += spent;
         }
     });
 }
@@ -118,51 +229,80 @@ pub(crate) fn add(section: Section, spent: Duration) {
 pub(crate) fn frame_end() {
     RECORDER.with_borrow_mut(|recorder| {
         let Some(recorder) = recorder else { return };
+        recorder.collect(gl::Wait::No);
         recorder.seen += 1;
-        let frame = std::mem::replace(&mut recorder.frame, [Duration::ZERO; SECTIONS.len()]);
+        let frame = std::mem::replace(&mut recorder.frame, [None; SECTIONS.len()]);
         if recorder.seen > WARM_UP_FRAMES {
-            recorder
-                .frames
-                .push(frame.map(|d| d.as_secs_f64() * 1_000_000.0));
+            recorder.frames.push(frame.map(|time| time.map(micros)));
         }
     });
 }
 
 /// Writes the report and stops recording.
-pub(crate) fn finish(path: &Path) -> Result<()> {
-    let Some(recorder) = RECORDER.with_borrow_mut(Option::take) else {
+pub(crate) fn finish(path: &Path, screen: Screen) -> Result<()> {
+    let Some(mut recorder) = RECORDER.with_borrow_mut(Option::take) else {
         return Ok(());
     };
-    let report = report(&recorder.frames, &machine());
+    recorder.collect(gl::Wait::Yes);
+
+    let mut notes = machine::describe(screen);
+    notes.append(&mut recorder.notes);
+    notes.push((
+        "frames",
+        format!("{} after {WARM_UP_FRAMES}", recorder.frames.len()),
+    ));
+    let report = report(&recorder.frames, &recorder.gpu, &notes);
     std::fs::write(path, &report).with_context(|| format!("writing {}", path.display()))?;
     log::info!("benchmark written to {}", path.display());
     Ok(())
 }
 
-/// The report: the machine, the run, then a CSV line per section in microseconds.
-fn report(frames: &[[f64; SECTIONS.len()]], machine: &str) -> String {
+fn micros(time: Duration) -> f64 {
+    time.as_secs_f64() * 1e6
+}
+
+/// The first column's head in a report.
+const HEAD_NAME: &str = "section";
+
+/// The report: the notes, then a CSV line per section that ran, and the GPU's, in microseconds.
+fn report(
+    frames: &[[Option<f64>; SECTIONS.len()]],
+    gpu: &[f64],
+    notes: &[(&'static str, String)],
+) -> String {
     let mut out = String::new();
-    let args: Vec<String> = std::env::args().skip(1).collect();
     let _ = writeln!(out, "# open-pod {} benchmark", env!("CARGO_PKG_VERSION"));
-    out += machine;
-    let _ = writeln!(out, "# args: {}", args.join(" "));
-    let _ = writeln!(out, "# frames: {} after {WARM_UP_FRAMES}", frames.len());
-    out += "section,mean_us,p50_us,p95_us,p99_us,max_us\n";
+    for (name, value) in notes {
+        let _ = writeln!(out, "# {name}: {value}");
+    }
+    out += HEAD_NAME;
+    out += ",mean_us,p50_us,p95_us,p99_us,max_us,frames_over_16.7ms\n";
     for (k, section) in SECTIONS.iter().enumerate() {
-        let mut times: Vec<f64> = frames.iter().map(|frame| frame[k]).collect();
-        times.sort_by(f64::total_cmp);
-        let mean = times.iter().sum::<f64>() / times.len().max(1) as f64;
-        let at = |q: f64| percentile(&times, q);
-        let _ = writeln!(
-            out,
-            "{section:?},{mean:.1},{:.1},{:.1},{:.1},{:.1}",
-            at(0.5),
-            at(0.95),
-            at(0.99),
-            at(1.0),
-        );
+        if frames.iter().any(|frame| frame[k].is_some()) {
+            let times = frames.iter().map(|frame| frame[k].unwrap_or_default());
+            row(&mut out, &format!("{section:?}"), times.collect());
+        }
+    }
+    if !gpu.is_empty() {
+        row(&mut out, "Gpu", gpu.to_vec());
     }
     out
+}
+
+/// A section's line.
+fn row(out: &mut String, name: &str, mut times: Vec<f64>) {
+    times.sort_by(f64::total_cmp);
+    let mean = times.iter().sum::<f64>() / times.len().max(1) as f64;
+    let over = times.iter().filter(|&&time| time > BUDGET_MICROS).count();
+    let at = |q: f64| percentile(&times, q);
+    let _ = writeln!(
+        out,
+        "{name},{mean:.1},{:.1},{:.1},{:.1},{:.1},{over}",
+        at(0.5),
+        at(0.95),
+        at(0.99),
+        at(1.0),
+    );
 }
 
 /// The `q` quantile of sorted `times`, nearest rank; 0 without any.
@@ -172,32 +312,6 @@ fn percentile(times: &[f64], q: f64) -> f64 {
     }
     let rank = (q * times.len() as f64).ceil() as usize;
     times[rank.clamp(1, times.len()) - 1]
-}
-
-/// The OS, the CPU and its threads, as comment lines.
-fn machine() -> String {
-    let threads = std::thread::available_parallelism().map_or(0, usize::from);
-    format!(
-        "# os: {} {}\n# cpu: {}\n# threads: {threads}\n",
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-        cpu_name(),
-    )
-}
-
-fn cpu_name() -> String {
-    // Linux names it in /proc/cpuinfo, Windows in the environment.
-    let linux = std::fs::read_to_string("/proc/cpuinfo")
-        .ok()
-        .and_then(|info| {
-            info.lines()
-                .find(|line| line.starts_with("model name"))
-                .and_then(|line| line.split_once(':'))
-                .map(|(_, name)| name.trim().to_owned())
-        });
-    linux
-        .or_else(|| std::env::var("PROCESSOR_IDENTIFIER").ok())
-        .unwrap_or_else(|| "unknown".to_owned())
 }
 
 #[cfg(test)]
@@ -213,13 +327,26 @@ mod tests {
         assert_eq!(percentile(&[], 0.5), 0.0);
     }
 
+    /// Physics at 10 ms and 30 ms, Hud in one frame only; nothing else ran.
     #[test]
-    fn the_report_has_a_line_per_section() {
-        let frames = vec![[10.0; SECTIONS.len()], [30.0; SECTIONS.len()]];
-        let report = report(&frames, "# machine\n");
-        assert!(report.contains("Physics,20.0,10.0,30.0,30.0,30.0"));
-        let lines = report.lines().filter(|line| !line.starts_with('#')).count();
-        assert_eq!(lines, SECTIONS.len() + 1);
+    fn the_report_has_a_line_per_section_that_ran() {
+        let mut frames = vec![[None; SECTIONS.len()]; 2];
+        frames[0][Section::Physics as usize] = Some(10_000.0);
+        frames[1][Section::Physics as usize] = Some(30_000.0);
+        frames[1][Section::Hud as usize] = Some(8.0);
+        let notes = [("track", "BELTANE".to_owned())];
+
+        let text = report(&frames, &[5.0], &notes);
+        assert!(text.contains("# track: BELTANE\n"));
+        let lines: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
+        assert_eq!(
+            lines[1..],
+            [
+                "Physics,20000.0,10000.0,30000.0,30000.0,30000.0,1",
+                "Hud,4.0,0.0,8.0,8.0,8.0,0",
+                "Gpu,5.0,5.0,5.0,5.0,5.0,0",
+            ]
+        );
     }
 
     #[test]

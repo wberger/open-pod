@@ -35,6 +35,17 @@ struct RoundTripTimes {
     most: u64,
 }
 
+/// What mispredictions cost.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Rollbacks {
+    /// The frames that resimulated ticks.
+    pub(crate) frames: u32,
+    /// The most ticks resimulated in one.
+    pub(crate) deepest: u32,
+    /// The ticks resimulated in all.
+    pub(crate) ticks: u32,
+}
+
 /// The race's stutters so far.
 #[derive(Default)]
 pub(crate) struct NetStats {
@@ -45,9 +56,7 @@ pub(crate) struct NetStats {
     waited: u64,
     slow_frames: u32,
     lost: u32,
-    rollbacks: u32,
-    deepest: u32,
-    resimulated: u32,
+    rollbacks: Rollbacks,
     round_trips: Vec<RoundTripTimes>,
 }
 
@@ -86,9 +95,9 @@ impl NetStats {
 
         self.lost += seen.lost;
         if seen.resimulated > 0 {
-            self.rollbacks += 1;
-            self.deepest = self.deepest.max(seen.resimulated);
-            self.resimulated += seen.resimulated;
+            self.rollbacks.frames += 1;
+            self.rollbacks.deepest = self.rollbacks.deepest.max(seen.resimulated);
+            self.rollbacks.ticks += seen.resimulated;
         }
         match (&mut self.wait, seen.waiting_for.is_empty()) {
             (Some(wait), false) => wait.lost += seen.lost,
@@ -122,9 +131,8 @@ impl NetStats {
         self.waits
     }
 
-    /// How many frames resimulated ticks.
-    #[cfg(test)]
-    pub(crate) fn rollbacks(&self) -> u32 {
+    /// The rollbacks so far.
+    pub(crate) fn rollbacks(&self) -> Rollbacks {
         self.rollbacks
     }
 
@@ -190,9 +198,9 @@ impl Drop for NetStats {
             self.waited / MICROS_PER_MS,
             self.slow_frames,
             self.lost,
-            self.rollbacks,
-            self.deepest,
-            self.resimulated,
+            self.rollbacks.frames,
+            self.rollbacks.deepest,
+            self.rollbacks.ticks,
             round_trips.join(", ")
         );
     }
