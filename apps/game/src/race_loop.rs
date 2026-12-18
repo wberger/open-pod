@@ -535,7 +535,7 @@ impl RaceLoop {
                 deepest,
                 ticks,
             } = race.rollbacks();
-            let rollbacks = format!("{frames}, deepest {deepest} ticks, {ticks} ticks run again");
+            let rollbacks = format!("{frames}, deepest {deepest} ticks, {ticks} ticks resimulated");
             bench::note("rollbacks", rollbacks);
         }
     }

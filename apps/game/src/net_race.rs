@@ -253,7 +253,7 @@ impl NetRace {
         };
         let shown = session.shown_poses();
         bench::time(Section::Restore, || session.restore(&from.before));
-        bench::time(Section::Again, || {
+        bench::time(Section::Resimulate, || {
             while session.ticks < now {
                 self.run_tick(session, TickRun::Resimulated);
             }
@@ -292,7 +292,7 @@ impl NetRace {
         }
     }
 
-    /// What wrong guesses cost so far.
+    /// What mispredictions cost so far.
     pub(crate) fn rollbacks(&self) -> Rollbacks {
         self.stats.rollbacks()
     }

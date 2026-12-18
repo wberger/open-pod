@@ -546,9 +546,9 @@ impl Menus {
         }
         bench::time(Section::MenuLoad, || -> Result<()> {
             if self.gpu.screen() != Some(frame.menu)
-                && let Some(pictures) = data.load_menu_screen(self.language, frame.menu)?
+                && let Some(images) = data.load_menu_screen(self.language, frame.menu)?
             {
-                self.gpu.set_screen(rl, thread, frame.menu, &pictures)?;
+                self.gpu.set_screen(rl, thread, frame.menu, &images)?;
             }
             let style = self.front_end.settings().graphics.style;
             self.views.prepare(rl, thread, data, &views, style);

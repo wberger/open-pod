@@ -6,7 +6,7 @@
 //!
 //! ```text
 //!  race ─ Input ─ Physics (Humans, Rivals) ─ AfterTicks ─ Animate ─ Shots ─ Lighting ─ Views ─ Hud ─┐
-//!                 NetFrame (Restore, Again, Snapshot, Checksum)                                     ├─ Swap
+//!                 NetFrame (Restore, Resimulate, Snapshot, Checksum)                                ├─ Swap
 //!  menu ─ MenuUpdate ─ MenuFrame ─ MenuLoad ─ MenuDraw ─ MenuViews ─────────────────────────────────┘
 //!  Frame: the whole of it.    Gpu: what the GPU took for the frame's drawing, beside it.
 //! ```
@@ -37,7 +37,7 @@ pub(crate) const WARM_UP_FRAMES: usize = 120;
 const BUDGET_MICROS: f64 = 1e6 / 60.0;
 
 /// Where a frame's time goes. Sections may nest: `Humans` and `Rivals` are part of `Physics`, and
-/// of `Again` when ticks run again.
+/// of `Resimulate` after a rollback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Section {
     /// Controls, view keys, codes.
@@ -50,12 +50,12 @@ pub(crate) enum Section {
     Rivals,
     /// A network race's frame: the messages, the rollback, the ticks due.
     NetFrame,
-    /// The race kept before each tick, in case its guesses are wrong.
+    /// The race kept before each tick, in case of a misprediction.
     Snapshot,
-    /// The race put back to before a wrong guess.
+    /// The race put back to before a misprediction.
     Restore,
-    /// The ticks run again after it, with their snapshots.
-    Again,
+    /// The ticks resimulated after it, with their snapshots.
+    Resimulate,
     /// The race's digest, once a second.
     Checksum,
     /// The sounds, trails, HUD and mirror after the ticks.
@@ -72,9 +72,9 @@ pub(crate) enum Section {
     Hud,
     /// The front end's input and animations.
     MenuUpdate,
-    /// The menu's pictures, texts and border listed.
+    /// The menu's images, texts and border listed.
     MenuFrame,
-    /// Pictures, models and tracks loaded: frames that stall.
+    /// Images, models and tracks loaded: frames that stall.
     MenuLoad,
     /// The menu's 2-D drawn.
     MenuDraw,
@@ -94,7 +94,7 @@ const SECTIONS: [Section; 22] = [
     Section::NetFrame,
     Section::Snapshot,
     Section::Restore,
-    Section::Again,
+    Section::Resimulate,
     Section::Checksum,
     Section::AfterTicks,
     Section::Animate,
