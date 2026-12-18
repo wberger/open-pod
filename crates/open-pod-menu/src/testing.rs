@@ -52,7 +52,7 @@ mod tests {
     use super::*;
     use crate::MenuId;
 
-    /// The pictures drawn in the frames after clicking each of two options in `menu`: more than
+    /// The images drawn in the frames after clicking each of two options in `menu`: more than
     /// at rest, in the squeeze's strips or the dissolve's blocks.
     fn moves(menu: MenuId, clicks: [TestOption; 2]) -> Option<bool> {
         let mut fe = crate::navigation::tests::front_end()?;

@@ -62,7 +62,7 @@ impl MenuScene {
         }
     }
 
-    /// The car menu's pictures the scene wants, if it is one of its.
+    /// The car menu's images the scene wants, if it is one of its.
     pub(crate) fn cars(self) -> Option<CarView> {
         match self {
             Self::CarsPortrait => Some(CarView::Portrait),

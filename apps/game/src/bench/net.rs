@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! `--bench-net SCENE`: a network race without a network, for what its rollbacks cost. This
 //! machine hosts; the other human's inputs come from here, a fixed number of ticks late, so every
-//! run guesses, and runs again, the same.
+//! run predicts, and resimulates, the same.
 //!
 //! ```text
 //!  tick 100 about to run; the other human's inputs held up to, with the delay of 2:
-//!   InTime  102   nothing guessed
+//!   InTime  102   nothing predicted
 //!   Wifi    97…102  in bursts, as from a wireless LAN saving power
-//!   Worst   88    the 12 ticks guessed at most, each time wrong: run again every frame
+//!   Worst   88    the 12 ticks predicted at most, each time wrong: resimulated every frame
 //! ```
 
 use std::io;
@@ -33,7 +33,7 @@ const NOWHERE: (Ipv4Addr, u16) = (Ipv4Addr::LOCALHOST, 9);
 /// When the other human's inputs come.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub(crate) enum NetScene {
-    /// In time: the race is kept every tick, never run again.
+    /// In time: the race is kept every tick, never resimulated.
     InTime,
     /// In bursts, every 6th frame; the steering changes every 20 ticks.
     Wifi,
@@ -192,8 +192,8 @@ mod tests {
         Some((session, rollbacks))
     }
 
-    /// In time nothing runs again; at worst the 12 ticks guessed do, every frame. Run again or
-    /// not, the same inputs give the same race.
+    /// In time nothing is resimulated; at worst the 12 predicted ticks are, every frame.
+    /// Resimulated or not, the same inputs give the same race.
     #[test]
     fn late_inputs_cost_rollbacks_and_change_nothing() {
         for scene in [NetScene::Wifi, NetScene::Worst] {
