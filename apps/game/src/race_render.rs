@@ -385,6 +385,7 @@ impl RaceRenderer {
     ) {
         let Overlays { hud, labels } = overlays;
         stats.mark(Scene::Race, Phase::Update);
+        bench::gpu_begin();
         let screen = (rl.get_screen_width(), rl.get_screen_height());
         let layout = ScreenLayout::of(session.viewers.len(), self.split);
         let viewports = open_pod_render::views(layout, screen);
@@ -435,6 +436,7 @@ impl RaceRenderer {
         });
         stats.mark(Scene::Race, Phase::Draw);
         bench::time(Section::Swap, move || drop(d));
+        bench::gpu_end();
     }
 
     /// A view's shot: its camera, lens flare, wrong-way sign and whether its own car shows.

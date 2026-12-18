@@ -473,7 +473,6 @@ impl Session {
 
     /// A digest of the simulation ([`digest`]): two machines in lockstep agree on it, tick for
     /// tick.
-    #[cfg(test)]
     pub(crate) fn checksum(&self) -> u64 {
         digest(
             &self.cars,

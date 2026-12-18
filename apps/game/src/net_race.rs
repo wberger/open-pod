@@ -26,8 +26,9 @@ use std::net::SocketAddr;
 use open_pod_net::{Link, Lockstep, Message, Received, TickInput};
 use open_pod_physics::{AnalogControls, Axis, Input, InputLatch};
 
+use crate::bench::{self, Section};
 use crate::human::Driving;
-use crate::net_stats::{FrameSeen, NetStats};
+use crate::net_stats::{FrameSeen, NetStats, Rollbacks};
 use crate::session::{Session, Snapshot, TickRun};
 
 /// Ticks between a control and its tick: the time its input has to reach every machine before
@@ -35,7 +36,7 @@ use crate::session::{Session, Snapshot, TickRun};
 pub(crate) const INPUT_DELAY_TICKS: u32 = 2;
 /// Predicted ticks at most: 12 (200 ms), past a wireless LAN's power saving (about 100 ms) and
 /// its scans. Further the race waits. Resimulating them costs 1 to 2 ms.
-const MAX_PREDICTION_TICKS: u32 = 12;
+pub(crate) const MAX_PREDICTION_TICKS: u32 = 12;
 /// Ticks due that may wait to run, a second's: further, the clock gives them up.
 const MAX_PENDING_TICKS: u32 = 60;
 /// Ticks run past the frame's own while behind: back in step soon, without a jump.
@@ -251,10 +252,12 @@ impl NetRace {
             return 0;
         };
         let shown = session.shown_poses();
-        session.restore(&from.before);
-        while session.ticks < now {
-            self.run_tick(session, TickRun::Resimulated);
-        }
+        bench::time(Section::Restore, || session.restore(&from.before));
+        bench::time(Section::Again, || {
+            while session.ticks < now {
+                self.run_tick(session, TickRun::Resimulated);
+            }
+        });
         session.correct(&shown);
         now - (first + wrong as u32)
     }
@@ -271,7 +274,8 @@ impl NetRace {
                 break;
             };
             if tick.is_multiple_of(CHECK_EVERY) {
-                self.sums.push_back((tick, ran.before.checksum()));
+                let sum = bench::time(Section::Checksum, || ran.before.checksum());
+                self.sums.push_back((tick, sum));
                 if self.sums.len() > CHECKS_KEPT {
                     self.sums.pop_front();
                 }
@@ -286,6 +290,11 @@ impl NetRace {
         } else {
             Certainty::Predicted
         }
+    }
+
+    /// What wrong guesses cost so far.
+    pub(crate) fn rollbacks(&self) -> Rollbacks {
+        self.stats.rollbacks()
     }
 
     /// The players gone by `tick`.
@@ -303,7 +312,7 @@ impl NetRace {
         let leaving = self.leaving(tick);
         let mut driving: Vec<Driving> = inputs.iter().map(tick_driving).collect();
         self.predicted.push_back(PredictedTick {
-            before: session.snapshot(),
+            before: bench::time(Section::Snapshot, || session.snapshot()),
             inputs,
             leaving: leaving.clone(),
         });
@@ -584,7 +593,7 @@ mod tests {
         assert!(!glided.contains(&0), "our own car follows its camera");
         assert_eq!(host.stats.waits(), 0, "the host never waited");
         assert_eq!(client.stats.waits(), 0, "the client never waited");
-        assert!(host.stats.rollbacks() > 0 && client.stats.rollbacks() > 0);
+        assert!(host.rollbacks().frames > 0 && client.rollbacks().frames > 0);
 
         // Time stopped and every datagram in: both certain of the same tick, the same race.
         let neutral = [Driving::default()];

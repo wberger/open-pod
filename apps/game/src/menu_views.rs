@@ -3,7 +3,7 @@
 //! shots of tracks in the style chosen, one after the other; the car choice's model, turning, a
 //! new car cross-faded in. Each is loaded once and kept while it is asked for.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use open_pod_data::{AssetSource, GameData};
@@ -19,7 +19,7 @@ use open_pod_render::{
 use raylib::prelude::*;
 
 use crate::cross_fade::CrossFade;
-use crate::look;
+use crate::{bench, look};
 
 /// A shot of the preview: a track, and where it is seen from.
 struct Shot {
@@ -106,8 +106,8 @@ pub(crate) struct MenuViews {
     car: CrossFade<CarModel>,
     started: Instant,
     /// The last frame drawn, or the end of a car's load, which stalls a frame: the fade
-    /// starts after it.
-    last_frame: Instant,
+    /// starts after it. By [`Self::now`].
+    last_frame: Duration,
 }
 
 impl MenuViews {
@@ -116,8 +116,13 @@ impl MenuViews {
             previews: None,
             car: CrossFade::new(),
             started: Instant::now(),
-            last_frame: Instant::now(),
+            last_frame: Duration::ZERO,
         }
+    }
+
+    /// The views' time: a benchmark's, the same every run, else the clock's.
+    fn now(&self) -> Duration {
+        bench::elapsed().unwrap_or_else(|| self.started.elapsed())
     }
 
     /// Loads what `views` ask for and is not loaded: the preview's current shot, the cars in
@@ -153,7 +158,7 @@ impl MenuViews {
                     }
                     let same_car = newest.is_some_and(|c| c.file == *file);
                     let loaded = car_model(rl, thread, data, file, style, *finish);
-                    self.last_frame = Instant::now();
+                    self.last_frame = self.now();
                     // Only a change of car fades; a new look of the same car replaces it.
                     loaded.map(|c| {
                         if same_car {
@@ -172,7 +177,7 @@ impl MenuViews {
 
     /// The preview's shot shown now: each in turn, for [`SHOT_SECONDS`].
     fn shot(&self) -> usize {
-        let turn = (self.started.elapsed().as_secs_f32() / SHOT_SECONDS) as usize;
+        let turn = (self.now().as_secs_f32() / SHOT_SECONDS) as usize;
         turn % SHOTS.len()
     }
 
@@ -183,7 +188,7 @@ impl MenuViews {
         screen: (i32, i32),
         views: &[ModelView],
     ) {
-        let seconds = self.started.elapsed().as_secs_f32();
+        let seconds = self.now().as_secs_f32();
         for view in views {
             let viewport = menu_viewport(screen, &view.frame);
             match &view.kind {
@@ -207,9 +212,9 @@ impl MenuViews {
                         }
                         (None, _) => {}
                     }
-                    let now = Instant::now();
+                    let now = self.now();
                     self.car
-                        .advance(now.duration_since(self.last_frame).as_secs_f32());
+                        .advance(now.saturating_sub(self.last_frame).as_secs_f32());
                     self.last_frame = now;
                 }
             }

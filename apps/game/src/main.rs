@@ -307,6 +307,9 @@ fn main() -> Result<()> {
     let root = match &data_dir {
         DataDir::Found(path) | DataDir::Chosen(path) => path.clone(),
     };
+    if let Some(results) = &cli.bench_suite {
+        return bench::suite::run(&root, results);
+    }
     let mut data = GameData::new(DirSource::new(root));
     match saves {
         Some(saves) => {
@@ -365,7 +368,10 @@ fn main() -> Result<()> {
         return Ok(());
     }
     if cli.race || cli.drive_ticks.is_some() {
-        let setup = RaceSetup::from_cli(&cli, &settings);
+        let mut setup = RaceSetup::from_cli(&cli, &settings);
+        if cli.bench_net.is_some() {
+            setup.network = Some(bench::net::seats(&setup, &data)?);
+        }
         run_race(
             &mut rl,
             &thread,
@@ -378,7 +384,11 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let cinema = Cinema::new(&data, &speakers, settings.language);
-    if cinema.start(&mut rl, &thread, peripherals.pads, settings.intro.into())? == Ending::Closed {
+    if let Some(scene) = cli.bench_menu {
+        settings.graphics.cars = scene.cars().unwrap_or(settings.graphics.cars);
+    } else if cinema.start(&mut rl, &thread, peripherals.pads, settings.intro.into())?
+        == Ending::Closed
+    {
         return Ok(());
     }
     let mut menus = Menus::load(&mut rl, &thread, &data, &cli, settings, &speakers)?

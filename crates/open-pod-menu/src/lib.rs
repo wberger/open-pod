@@ -52,6 +52,7 @@ mod setups;
 mod sound_options;
 mod squeeze;
 mod teams;
+mod testing;
 mod time_attack;
 mod track_info;
 mod track_list;
@@ -87,4 +88,5 @@ pub use results::{
 };
 pub use sessions::{NetNotice, NetRequest, Role, SessionRow, Transport};
 pub use settings_file::{SettingsError, data_dir_in_settings};
+pub use testing::TestOption;
 pub use track_info::{TrackInfoTexts, TrackRecordsRequest};

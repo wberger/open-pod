@@ -27,6 +27,8 @@ use open_pod_physics::{DamageMode, Difficulty, RunKind};
 use open_pod_render::GpuMenu;
 use raylib::prelude::*;
 
+use crate::bench::menu::{MenuPlayer, Scene as BenchScene};
+use crate::bench::{self, Section};
 use crate::championship_files::{self, CarsRecord};
 use crate::cinema::{Cinema, Ending};
 use crate::cli::Cli;
@@ -112,6 +114,8 @@ pub(crate) struct Menus {
     views: crate::menu_views::MenuViews,
     /// The network's session, and its race until it starts.
     lobby: NetworkLobby,
+    /// Testing (`--bench-menu`): the scene played in place of the player.
+    bench: Option<MenuPlayer>,
 }
 
 /// A championship's cars across its races.
@@ -237,6 +241,7 @@ impl Menus {
         if let Some(menu) = cli.menu {
             front_end.open(MenuId::from(menu));
         }
+        let bench = MenuPlayer::from_cli(cli, &mut front_end);
         Ok(Self {
             front_end: front_end
                 .with_result_texts(result_texts)
@@ -259,6 +264,7 @@ impl Menus {
             display: None,
             views: crate::menu_views::MenuViews::new(),
             lobby: NetworkLobby::default(),
+            bench,
         })
     }
 
@@ -358,6 +364,10 @@ impl Menus {
         pads: &mut Pads,
         elapsed_ms: u32,
     ) -> Option<Outcome> {
+        if let Some(player) = &mut self.bench {
+            let input = player.input(&self.front_end);
+            return self.front_end.update(&input);
+        }
         // The front end drops the keys of its first frame after a race.
         pads.poll();
         if self.lobby.waiting.is_some() {
@@ -407,10 +417,15 @@ impl Menus {
     ) -> Result<Option<Outcome>> {
         let mut clock = MenuClock::new(Instant::now());
         let mut drawn = 0;
+        if self.bench.is_some() {
+            bench::start(bench::menu::FRAME_MICROS);
+        }
         while !rl.window_should_close() {
-            let elapsed_ms = clock.elapsed_ms(Instant::now());
+            let frame_started = Instant::now();
+            let elapsed_ms = clock.elapsed_ms(frame_started);
 
-            let outcome = self.update(rl, pads, elapsed_ms);
+            let update = || self.update(rl, pads, elapsed_ms);
+            let outcome = bench::time(Section::MenuUpdate, update);
             self.clipboard(rl);
             if let Some(race) = self.meet(data, outcome.as_ref()) {
                 self.lobby.screen = None;
@@ -442,6 +457,13 @@ impl Menus {
             self.look_up_requested(data);
 
             self.draw_menu(rl, thread, data)?;
+            bench::add(Section::Frame, frame_started.elapsed());
+            bench::frame_end();
+            if let Some(player) = &self.bench
+                && player.frame_drawn(rl, thread)? == BenchScene::Over
+            {
+                return Ok(Some(Outcome::Quit));
+            }
             drawn += 1;
             if drawn == SCREENSHOT_FRAMES
                 && let Some(path) = &self.screenshot
@@ -516,24 +538,37 @@ impl Menus {
         thread: &RaylibThread,
         data: &GameData<S>,
     ) -> Result<()> {
-        let frame = self.front_end.frame();
-        let views = self.front_end.model_views();
-        if self.gpu.screen() != Some(frame.menu)
-            && let Some(images) = data.load_menu_screen(self.language, frame.menu)?
-        {
-            self.gpu.set_screen(rl, thread, frame.menu, &images)?;
+        let (mut frame, views) = bench::time(Section::MenuFrame, || {
+            (self.front_end.frame(), self.front_end.model_views())
+        });
+        if let Some(player) = &self.bench {
+            player.hide_border(&mut frame);
         }
-        let style = self.front_end.settings().graphics.style;
-        self.views.prepare(rl, thread, data, &views, style);
+        bench::time(Section::MenuLoad, || -> Result<()> {
+            if self.gpu.screen() != Some(frame.menu)
+                && let Some(pictures) = data.load_menu_screen(self.language, frame.menu)?
+            {
+                self.gpu.set_screen(rl, thread, frame.menu, &pictures)?;
+            }
+            let style = self.front_end.settings().graphics.style;
+            self.views.prepare(rl, thread, data, &views, style);
+            Ok(())
+        })?;
         self.stats.mark(Scene::Menu, Phase::Update);
+        bench::gpu_begin();
         let mut d = rl.begin_drawing(thread);
         d.clear_background(Color::BLACK);
         let screen = (d.get_screen_width(), d.get_screen_height());
-        self.gpu
-            .draw(&mut d, screen, self.front_end.fonts(), &frame);
-        self.views.draw(&mut d, screen, &views);
+        bench::time(Section::MenuDraw, || {
+            self.gpu
+                .draw(&mut d, screen, self.front_end.fonts(), &frame);
+        });
+        bench::time(Section::MenuViews, || {
+            self.views.draw(&mut d, screen, &views);
+        });
         self.stats.mark(Scene::Menu, Phase::Draw);
-        drop(d);
+        bench::time(Section::Swap, move || drop(d));
+        bench::gpu_end();
         self.stats.mark(Scene::Menu, Phase::Present);
         Ok(())
     }

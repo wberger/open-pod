@@ -5,12 +5,15 @@ use clap::{Parser, ValueEnum};
 use open_pod_formats::track::TrackDirection;
 use open_pod_physics::Difficulty;
 
+use crate::bench::menu::MenuScene;
+use crate::bench::net::NetScene;
 use crate::cinema::Intro;
 use crate::music::Playback;
 
 /// POD, rebuilt: drive a car around a track with the original physics.
 #[derive(Debug, Parser)]
 #[command(version, about)]
+#[command(group(clap::ArgGroup::new("benched").args(["drive_ticks", "bench_menu"])))]
 pub(crate) struct Cli {
     // Plain help string instead of a doc comment: clap prints it verbatim, so no Markdown.
     #[arg(
@@ -120,10 +123,23 @@ pub(crate) struct Cli {
     #[arg(long, value_name = "TICKS", requires = "screenshot")]
     pub(crate) screenshot_every: Option<u32>,
 
-    /// Testing: with --race and --drive-ticks, one frame per tick at a fixed frame time; each
+    /// Testing: with --drive-ticks or --bench-menu, every frame stands for the same time; each
     /// section's time per frame written to this file.
-    #[arg(long, value_name = "FILE", requires_all = ["race", "drive_ticks"])]
+    #[arg(long, value_name = "FILE", requires = "benched")]
     pub(crate) bench: Option<PathBuf>,
+
+    /// Testing: with --bench, this menu, played by itself.
+    #[arg(long, value_name = "SCENE", value_enum, requires = "bench")]
+    pub(crate) bench_menu: Option<MenuScene>,
+
+    /// Testing: with --bench and --drive-ticks, a network race against another human played here,
+    /// whose inputs come late.
+    #[arg(long, value_name = "SCENE", value_enum, requires_all = ["bench", "drive_ticks"], conflicts_with = "bench_menu")]
+    pub(crate) bench_net: Option<NetScene>,
+
+    /// Testing: run every benchmark, one after the other, and write the results to this folder.
+    #[arg(long, value_name = "DIR")]
+    pub(crate) bench_suite: Option<PathBuf>,
 
     /// Testing: draw the race without its HUD, e.g. for clean screenshots.
     #[arg(long, value_enum, default_value_t = HudVisibility::Shown)]
@@ -229,6 +245,20 @@ mod tests {
         let hidden = Cli::try_parse_from(["open-pod", "--hud", "hidden"]).unwrap();
         assert_eq!(shown.hud, HudVisibility::Shown);
         assert_eq!(hidden.hud, HudVisibility::Hidden);
+    }
+
+    #[test]
+    fn a_benchmark_needs_its_scene() {
+        let parse = |arguments: &str| {
+            let words = std::iter::once("open-pod").chain(arguments.split(' '));
+            Cli::try_parse_from(words).is_ok()
+        };
+        assert!(!parse("--bench a.csv"));
+        assert!(!parse("--bench-menu lobby"));
+        assert!(!parse("--bench a.csv --bench-menu lobby --bench-net worst"));
+        assert!(parse("--bench a.csv --bench-menu lobby"));
+        assert!(parse("--bench a.csv --drive-ticks 9"));
+        assert!(parse("--bench a.csv --drive-ticks 9 --bench-net worst"));
     }
 
     #[test]

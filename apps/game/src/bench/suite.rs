@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! `--bench-suite DIR`: every benchmark, each in a process of its own, so a crash loses only one.
+//! The player's settings and saves are left alone: each run has fresh ones in a temporary folder.
+//!
+//! ```text
+//!  round 1..3 ─ each case ─▶ open-pod --bench … ─▶ its report ─┐
+//!                            └ its log ─▶ DIR/log.txt          ├─▶ DIR/result.txt
+//!  the medians of the rounds ──────────────────────────────────┘
+//! ```
+//!
+//! `result.txt` is the one file to send: no user or folder names.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::fs::{self, File};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+
+/// Each case runs this often; the medians count.
+const ROUNDS: usize = 3;
+/// A race's length: 25 s.
+const TICKS: &str = "1500";
+/// Between runs: the GPU idles and the machine writes its files.
+const PAUSE: Duration = Duration::from_secs(2);
+/// A run taking longer hangs.
+const LIMIT: Duration = Duration::from_mins(10);
+/// How often a run is looked at.
+const POLL: Duration = Duration::from_millis(100);
+
+/// The window a case draws to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Window {
+    /// The same on every machine.
+    Fixed,
+    /// The monitor's size.
+    Monitor,
+}
+
+impl Window {
+    /// The settings file: no V-Sync, no frame limit.
+    fn settings(self) -> String {
+        let window = match self {
+            Self::Fixed => "windowed",
+            Self::Monitor => "borderless",
+        };
+        format!(
+            "[graphics]\nwindow = \"{window}\"\nresolution = \"1280x720\"\nvsync = \"off\"\n\
+             frame_rate = 0\nstyle = \"optimized\"\n"
+        )
+    }
+}
+
+/// A benchmark: its name, window and arguments.
+struct Case {
+    name: &'static str,
+    window: Window,
+    arguments: Vec<&'static str>,
+}
+
+fn race(name: &'static str, window: Window, track: &'static str, players: &'static str) -> Case {
+    let arguments = vec![
+        "--race",
+        "--autopilot",
+        "--drive-ticks",
+        TICKS,
+        "--track",
+        track,
+        "--players",
+        players,
+    ];
+    Case {
+        name,
+        window,
+        arguments,
+    }
+}
+
+fn net(name: &'static str, scene: &'static str) -> Case {
+    let mut case = race(name, Window::Fixed, "BELTANE", "1");
+    case.arguments.extend(["--bench-net", scene]);
+    case
+}
+
+fn menu(name: &'static str, window: Window, scene: &'static str) -> Case {
+    Case {
+        name,
+        window,
+        arguments: vec!["--bench-menu", scene],
+    }
+}
+
+/// Every case; the heaviest again at the monitor's size.
+fn cases() -> Vec<Case> {
+    use Window::{Fixed, Monitor};
+    vec![
+        race("beltane-1", Fixed, "BELTANE", "1"),
+        race("beltane-2", Fixed, "BELTANE", "2"),
+        race("megapol-1", Fixed, "MEGAPOL", "1"),
+        race("megapol-2", Fixed, "MEGAPOL", "2"),
+        race("sewer-1", Fixed, "SEWER", "1"),
+        race("veitland-1", Fixed, "VEITLAND", "1"),
+        race("veitland-2", Fixed, "VEITLAND", "2"),
+        race("zed-1", Fixed, "ZED", "1"),
+        net("net-in-time", "in-time"),
+        net("net-wifi", "wifi"),
+        net("net-worst", "worst"),
+        menu("main-border", Fixed, "main-border"),
+        menu("main-no-border", Fixed, "main-no-border"),
+        menu("options-border", Fixed, "options-border"),
+        menu("cars-portrait", Fixed, "cars-portrait"),
+        menu("cars-model", Fixed, "cars-model"),
+        menu("tracks", Fixed, "tracks"),
+        menu("lobby", Fixed, "lobby"),
+        menu("graphics", Fixed, "graphics"),
+        race("beltane-2-full", Monitor, "BELTANE", "2"),
+        race("veitland-1-full", Monitor, "VEITLAND", "1"),
+        menu("main-border-full", Monitor, "main-border"),
+        menu("graphics-full", Monitor, "graphics"),
+    ]
+}
+
+/// The folders a suite uses.
+struct Folders<'a> {
+    data: &'a Path,
+    /// Each run's settings and saves.
+    saves: PathBuf,
+    /// A run's own report, taken into the result.
+    report: PathBuf,
+    log: PathBuf,
+}
+
+/// Runs every case and writes `result.txt` and `log.txt` to `results`.
+pub(crate) fn run(data: &Path, results: &Path) -> Result<()> {
+    fs::create_dir_all(results).with_context(|| format!("creating {}", results.display()))?;
+    let path = results.join("result.txt");
+    let mut result = File::create(&path).with_context(|| format!("writing {}", path.display()))?;
+    writeln!(result, "# open-pod benchmark suite, {ROUNDS} rounds")?;
+
+    let saves = std::env::temp_dir().join(format!("open-pod-bench-{}", std::process::id()));
+    let folders = Folders {
+        data,
+        report: saves.with_extension("csv"),
+        saves,
+        log: results.join("log.txt"),
+    };
+    File::create(&folders.log).context("creating the log")?;
+
+    say("Plug a laptop in, close other programs, and leave the machine alone until it is done.");
+    let cases = cases();
+    let mut reports: Vec<Vec<String>> = cases.iter().map(|_| Vec::new()).collect();
+    for round in 1..=ROUNDS {
+        for (k, case) in cases.iter().enumerate() {
+            let (at, of) = (k + 1, cases.len());
+            say(&format!("round {round}/{ROUNDS}, {at}/{of}: {}", case.name));
+            writeln!(result, "\n## {} round {round}", case.name)?;
+            match run_case(case, &folders) {
+                Ok(report) => {
+                    result.write_all(report.as_bytes())?;
+                    reports[k].push(report);
+                }
+                Err(error) => {
+                    say(&format!("  failed: {error:#}"));
+                    writeln!(result, "# failed; see log.txt")?;
+                }
+            }
+            std::thread::sleep(PAUSE);
+        }
+    }
+    // Gone already if the last run failed early.
+    let _ = fs::remove_dir_all(&folders.saves);
+    let _ = fs::remove_file(&folders.report);
+
+    for (case, reports) in cases.iter().zip(&reports) {
+        writeln!(result, "\n## {} median", case.name)?;
+        result.write_all(medians(reports).as_bytes())?;
+    }
+    say(&format!("done; the file to send: {}", path.display()));
+    Ok(())
+}
+
+/// To the player watching.
+#[expect(clippy::print_stdout, reason = "the suite's progress")]
+fn say(text: &str) {
+    println!("{text}");
+}
+
+/// Runs a case in its own process; its report.
+fn run_case(case: &Case, folders: &Folders<'_>) -> Result<String> {
+    // Fresh settings and saves: a run leaves records and its last track.
+    if folders.saves.exists() {
+        fs::remove_dir_all(&folders.saves)?;
+    }
+    fs::create_dir_all(&folders.saves)?;
+    fs::write(
+        folders.saves.join(open_pod_data::SETTINGS_FILE),
+        case.window.settings(),
+    )?;
+    if folders.report.exists() {
+        fs::remove_file(&folders.report)?;
+    }
+
+    let mut log = File::options().append(true).open(&folders.log)?;
+    writeln!(log, "## {}", case.name)?;
+    let mut child = Command::new(std::env::current_exe()?)
+        .arg("--data")
+        .arg(folders.data)
+        .arg("--save-dir")
+        .arg(&folders.saves)
+        .arg("--bench")
+        .arg(&folders.report)
+        .args(["--music", "off"])
+        .args(&case.arguments)
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .spawn()
+        .context("starting the game")?;
+
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if started.elapsed() > LIMIT {
+            child.kill()?;
+            child.wait()?;
+            bail!("stopped after {} s", LIMIT.as_secs());
+        }
+        std::thread::sleep(POLL);
+    };
+    if !status.success() {
+        bail!("{status}");
+    }
+    fs::read_to_string(&folders.report).context("no report")
+}
+
+/// The reports' numbers, each the median of its column over the rounds.
+fn medians(reports: &[String]) -> String {
+    let mut head = "";
+    let mut order = Vec::new();
+    let mut sections: BTreeMap<&str, Vec<Vec<f64>>> = BTreeMap::new();
+    for line in reports.iter().flat_map(|report| report.lines()) {
+        let Some((name, numbers)) = line.split_once(',').filter(|_| !line.starts_with('#')) else {
+            continue;
+        };
+        if name == super::HEAD_NAME {
+            head = line;
+            continue;
+        }
+        if !sections.contains_key(name) {
+            order.push(name);
+        }
+        let numbers = numbers.split(',').filter_map(|n| n.parse().ok()).collect();
+        sections.entry(name).or_default().push(numbers);
+    }
+
+    let mut out = format!("{head}\n");
+    for name in order {
+        let rows = &sections[name];
+        let columns = rows.iter().map(Vec::len).min().unwrap_or(0);
+        out += name;
+        for column in 0..columns {
+            let mut values: Vec<f64> = rows.iter().map(|row| row[column]).collect();
+            values.sort_by(f64::total_cmp);
+            let _ = write!(out, ",{}", values[values.len() / 2]);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::*;
+    use crate::cli::Cli;
+
+    /// Three rounds, one a slow outlier; `Hud` ran in all of them.
+    #[test]
+    fn the_median_of_each_number_counts() {
+        let round = |frame: f64, hud: f64| {
+            format!("# cpu: X, 8 threads\nsection,mean_us,p50_us\nHud,{hud},1\nFrame,{frame},2\n")
+        };
+        let reports = [round(10.5, 3.0), round(99.0, 4.0), round(11.0, 5.0)];
+        assert_eq!(
+            medians(&reports),
+            "section,mean_us,p50_us\nHud,4,1\nFrame,11,2\n"
+        );
+    }
+
+    /// The program takes every case's arguments.
+    #[test]
+    fn every_case_can_start() {
+        for case in cases() {
+            let arguments = ["open-pod", "--bench", "a.csv"]
+                .iter()
+                .chain(&case.arguments);
+            let parsed = Cli::try_parse_from(arguments);
+            assert!(parsed.is_ok(), "{}: {:?}", case.name, parsed.err());
+        }
+    }
+}

@@ -21,6 +21,7 @@ use open_pod_physics::{DamageMode, Input, RunKind};
 use raylib::prelude::*;
 
 use crate::Racer;
+use crate::bench::net::Remote;
 use crate::bench::{self, Section};
 use crate::cheats::{RaceCheats, Screenshots};
 use crate::cli::Cli;
@@ -31,6 +32,7 @@ use crate::human::Driving;
 use crate::menus::Loading;
 use crate::menus::Menus;
 use crate::net_race::{Certainty, NetRace};
+use crate::net_stats::Rollbacks;
 use crate::pads::Pads;
 use crate::race_render::{Cars, RaceRenderer, chrome_variant};
 use crate::race_start::{
@@ -409,6 +411,8 @@ struct RaceLoop {
     hud: GameHud,
     /// A session's race runs in lockstep with the other machines.
     net_race: Option<NetRace>,
+    /// Testing (`--bench-net`): the other machine, played here.
+    remote: Option<Remote>,
     bindings: Bindings,
     camera_views: open_pod_physics::Views,
     stats: FrameStats,
@@ -450,18 +454,20 @@ impl RaceLoop {
         let bindings = input::load_bindings(host.data);
         let net_race = (setup.network.as_ref())
             .map(|net| NetRace::new(net.racers.len(), net.mine.clone(), net.route.clone()));
+        let remote = host.cli.bench_net.map(Remote::new).transpose()?;
 
         if let (Some(loading), Some(menus)) = (loading, host.menus.as_deref_mut()) {
             menus.fill_loading(host.rl, host.thread, loading);
         }
         if host.cli.bench.is_some() {
-            bench::start();
+            bench::start(bench::FRAME_MICROS);
         }
         let started = Instant::now();
         Ok(Self {
             session,
             hud,
             net_race,
+            remote,
             bindings,
             camera_views,
             stats: FrameStats::new(host.cli.frame_stats),
@@ -505,12 +511,33 @@ impl RaceLoop {
             bench::frame_end();
             if self.capture(host)? {
                 if let Some(path) = &host.cli.bench {
-                    bench::finish(path)?;
+                    self.note_race(host.setup);
+                    bench::finish(path, bench::Screen::of(host.rl))?;
                 }
                 break;
             }
         }
         Ok(Stop::End(RaceEnd::Closed))
+    }
+
+    /// What a benchmark's report tells of its race. The checksum: the same on every run.
+    fn note_race(&self, setup: &RaceSetup) {
+        let (views, cars) = (self.session.viewers.len(), self.session.cars.len());
+        let race = format!(
+            "{}, {views} view(s), {cars} cars, {:?}",
+            setup.track, setup.style
+        );
+        bench::note("race", race);
+        bench::note("checksum", format!("{:016x}", self.session.checksum()));
+        if let Some(race) = &self.net_race {
+            let Rollbacks {
+                frames,
+                deepest,
+                ticks,
+            } = race.rollbacks();
+            let rollbacks = format!("{frames}, deepest {deepest} ticks, {ticks} ticks run again");
+            bench::note("rollbacks", rollbacks);
+        }
     }
 
     /// Escape or the race's end: the pause, or the race left.
@@ -622,23 +649,27 @@ impl RaceLoop {
         frame_micros: u64,
         restart_held: bool,
     ) -> Option<Stop> {
-        match (&mut self.net_race, host.menus.as_deref_mut()) {
-            (Some(race), Some(menus)) => {
-                let local = net_race::LocalFrame {
-                    session: &mut self.session,
-                    driving,
-                    micros: frame_micros,
-                };
-                if let Err(error) = menus.race_frame(race, local) {
-                    log::warn!("network race: {error}");
-                    return Some(Stop::End(RaceEnd::Left));
-                }
+        if let Some(race) = &mut self.net_race {
+            let local = net_race::LocalFrame {
+                session: &mut self.session,
+                driving,
+                micros: frame_micros,
+            };
+            let menus = host.menus.as_deref_mut();
+            let ran = bench::time(Section::NetFrame, || match (&mut self.remote, menus) {
+                (Some(remote), _) => remote.frame(race, local),
+                (None, Some(menus)) => menus.race_frame(race, local),
+                (None, None) => Ok(()),
+            });
+            if let Err(error) = ran {
+                log::warn!("network race: {error}");
+                return Some(Stop::End(RaceEnd::Left));
             }
+        } else if !restart_held {
             // Ctrl+Y held: the race waits on the grid.
-            _ if restart_held => {}
-            _ => bench::time(Section::Physics, || {
+            bench::time(Section::Physics, || {
                 self.session.frame(driving, frame_micros);
-            }),
+            });
         }
         bench::time(Section::AfterTicks, || {
             self.after_ticks(host, renderer, frame_micros);

@@ -14,6 +14,8 @@ esac
 HERE=$(cd "$(dirname "$0")" && pwd)
 WORKSPACE=$(cd "$HERE/.." && pwd)
 IMAGE=open-pod-build-$PLATFORM
+# The mounted workspace may lack its repository: a submodule's is its parent's.
+COMMIT=$(git -C "$WORKSPACE" describe --always --dirty --exclude '*' 2>/dev/null || echo unknown)
 CACHE=target/container
 
 if command -v podman >/dev/null; then
@@ -31,6 +33,7 @@ mkdir -p "$WORKSPACE/$CACHE/cargo-home" "$WORKSPACE/$CACHE/$PLATFORM"
 "$ENGINE" run --rm "${USER_ARGS[@]}" \
     -v "$WORKSPACE:/work" \
     -e HOME=/tmp \
+    -e OPEN_POD_COMMIT="$COMMIT" \
     -e CARGO_HOME=/work/$CACHE/cargo-home \
     -e OPEN_POD_PACKAGE_OUT=/work/$CACHE/$PLATFORM \
     "$IMAGE"
