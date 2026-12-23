@@ -18,6 +18,9 @@ pub enum DiscError {
     /// A track without index 1, where it starts.
     #[error("cue sheet: track {0} has no INDEX 01")]
     NoTrackStart(u8),
+    /// No data track, or no ISO 9660 file system in it.
+    #[error("no ISO 9660 file system")]
+    NotIso9660,
     /// A BIN file the cue sheet names is missing.
     #[error("{0} not found")]
     MissingFile(PathBuf),
