@@ -35,6 +35,9 @@ const DARK: Fixed = Fixed::from_raw(8192);
 /// What a tick leaves of the speed and of the light above [`DARK`].
 const SPEED_KEPT: Fixed = Fixed::from_raw(53_000);
 const LIGHT_KEPT: Fixed = Fixed::from_raw(60_500);
+/// The largest raw speed component [`SPEED_KEPT`] leaves as it is: the scaling rounds to nearest,
+/// so 1 · 0.81 → 1, 2 · 0.81 = 1.62 → 2. Speeds never reach zero; they settle here.
+const SETTLED_SPEED: i32 = 2;
 /// Light to alpha.
 const ALPHA_SHIFT: u32 = 5;
 /// The least light that shows. Unused vertices come up to [`DARK`] from below.
@@ -64,6 +67,13 @@ pub enum PlumeState {
     Started = 3,
     /// Linked rings are coming out.
     Linked = 1,
+}
+
+/// Whether [`SPEED_KEPT`] leaves the speed as it is ([`SETTLED_SPEED`]).
+fn is_settled(velocity: FixedVec3) -> bool {
+    [velocity.x, velocity.y, velocity.z]
+        .iter()
+        .all(|component| component.raw().abs() <= SETTLED_SPEED)
 }
 
 /// A wheel's smoke: rings of vertices that drift apart and fade.
@@ -114,7 +124,11 @@ impl Plume {
     /// One tick's drift and fade. Accelerations are all zero in the game.
     fn drift(&mut self) {
         for i in 0..PLUME_VERTICES {
-            self.velocities[i] = self.velocities[i].scale(SPEED_KEPT);
+            // A settled speed stays as it is: skipping the costly x87 scaling gives the same bits.
+            // Every vertex settles about 40 ticks after its ring came out, unused ones start so.
+            if !is_settled(self.velocities[i]) {
+                self.velocities[i] = self.velocities[i].scale(SPEED_KEPT);
+            }
             self.trail.vertices[i] += self.velocities[i];
             self.lights[i] = (self.lights[i] - DARK) * LIGHT_KEPT + DARK;
         }
@@ -274,5 +288,17 @@ mod tests {
             smoke.drift();
         }
         assert!(!smoke.is_visible());
+    }
+
+    #[test]
+    fn settled_speeds_stay() {
+        let scaled = |raw| FixedVec3::from_raw(raw, raw, raw).scale(SPEED_KEPT).x.raw();
+
+        for raw in -SETTLED_SPEED..=SETTLED_SPEED {
+            assert_eq!(scaled(raw), raw, "settled at {raw}");
+        }
+        for raw in [-SETTLED_SPEED - 1, SETTLED_SPEED + 1] {
+            assert_ne!(scaled(raw), raw, "still slowing at {raw}");
+        }
     }
 }
