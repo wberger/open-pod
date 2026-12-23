@@ -19,6 +19,7 @@ glam.workspace = true
 log.workspace = true
 open-pod-audio.workspace = true
 open-pod-data.workspace = true
+open-pod-disc.workspace = true
 open-pod-hud.workspace = true
 open-pod-input.workspace = true
 open-pod-formats.workspace = true
@@ -36,6 +37,7 @@ raylib.workspace = true
 rfd.workspace = true
 serde.workspace = true
 sys-locale.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true

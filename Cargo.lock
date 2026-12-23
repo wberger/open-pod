@@ -2463,6 +2463,7 @@ dependencies = [
  "open-pod-audio",
  "open-pod-data",
  "open-pod-device",
+ "open-pod-disc",
  "open-pod-formats",
  "open-pod-frame",
  "open-pod-hud",
@@ -2479,6 +2480,7 @@ dependencies = [
  "rfd",
  "serde",
  "sys-locale",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

@@ -14,6 +14,8 @@ mod cross_fade;
 mod data_picker;
 mod demo;
 mod demo_director;
+#[expect(dead_code, reason = "the setup wizard uses it")]
+mod disc_import;
 mod display;
 #[cfg(test)]
 mod fixtures;
