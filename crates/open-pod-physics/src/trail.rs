@@ -6,7 +6,7 @@ const UNUSED_VERTEX_Z: Fixed = Fixed::from_raw(10_000);
 
 /// What skid marks and smoke have in common: rings of vertices and quads, where new ones overwrite
 /// the oldest.
-#[derive(Clone, Debug, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Trail {
     /// The vertex ring.
     pub vertices: Vec<FixedVec3>,

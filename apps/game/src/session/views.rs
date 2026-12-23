@@ -6,7 +6,8 @@ use open_pod_formats::car::DamageState;
 use open_pod_math::Fixed;
 use open_pod_mesh::{BodyDamage, CarPose};
 use open_pod_physics::{
-    Action, Camera, CameraEvent, CameraMode, Car, CollisionWorld, Gear, TICK_DT, Views, WHEELS,
+    Action, Camera, CameraEvent, CameraMode, Car, CollisionWorld, FollowedTrails, Gear, TICK_DT,
+    Views, WHEELS,
 };
 
 use super::{
@@ -14,7 +15,7 @@ use super::{
     pose_view,
 };
 use crate::correction::{Correction, Fading};
-use crate::trails::{RivalTrails, ShownTrails};
+use crate::trails::VisibleTrails;
 use crate::viewer::Viewer;
 
 /// Checks of the graph the wrong way before the sign shows.
@@ -161,7 +162,7 @@ impl Session {
     /// The computer drivers' cars leave marks and smoke, from wheels of these half widths, by
     /// rival.
     pub(crate) fn trail_rivals(&mut self, half_widths: impl Iterator<Item = [Fixed; WHEELS]>) {
-        self.rival_trails = half_widths.map(RivalTrails::new).collect();
+        self.rival_trails = half_widths.map(FollowedTrails::new).collect();
     }
 
     /// The computer drivers' trails as of this tick, before their cars move.
@@ -173,9 +174,11 @@ impl Session {
     }
 
     /// The skid marks and smoke to draw, by racer.
-    pub(crate) fn trails(&self) -> impl Iterator<Item = &ShownTrails> {
-        let humans = self.humans.iter().map(|human| &human.trails);
-        humans.chain(self.rival_trails.iter().map(|rival| &rival.shown))
+    pub(crate) fn trails(&self) -> impl Iterator<Item = VisibleTrails<'_>> {
+        let humans = self.humans.iter().map(|human| human.trails.visible());
+        let rivals = (self.rival_trails.iter())
+            .map(|rival| VisibleTrails::new(Some(&rival.skid_marks), Some(&rival.smoke)));
+        humans.chain(rivals)
     }
 
     /// Whether the watched car shows from a view's camera.

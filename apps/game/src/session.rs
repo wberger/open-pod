@@ -21,9 +21,9 @@ use open_pod_hud::GapRequests;
 use open_pod_math::{Fixed, FixedVec3};
 use open_pod_mesh::{CarPose, ShadowPose, WheelPose};
 use open_pod_physics::{
-    Action, AiShared, CHASSIS, Camera, Car, CollisionWorld, Collisions, FrameClock, GraphPosition,
-    RaceMessage, Racer, RacerKind, Ranking, START_PHASE, Script, ScriptState, Scripting, TICK_DT,
-    TrackObjects, TrackSound, WHEELS, collide_all,
+    Action, AiShared, CHASSIS, Camera, Car, CollisionWorld, Collisions, FollowedTrails, FrameClock,
+    GraphPosition, RaceMessage, Racer, RacerKind, Ranking, START_PHASE, Script, ScriptState,
+    Scripting, TICK_DT, TrackObjects, TrackSound, WHEELS, collide_all,
 };
 
 use crate::audio::RaceAudio;
@@ -32,7 +32,6 @@ use crate::countdown::Beat;
 use crate::ghosts::Ghosts;
 use crate::human::{Driving, Human};
 use crate::rivals::{AiState, Rival};
-use crate::trails::{RivalTrails, ShownTrails};
 use crate::viewer::Viewer;
 use decorations::Decorations;
 use drivers::Drivers;
@@ -270,7 +269,7 @@ pub(crate) struct Session {
     /// (`correction.rs`): the display's, kept over a restore.
     corrections: Vec<Option<Correction>>,
     /// By rival, its skid marks and smoke: the display's, neither saved nor resimulated.
-    rival_trails: Vec<RivalTrails>,
+    rival_trails: Vec<FollowedTrails>,
 }
 
 /// How a view takes another racer.
@@ -495,7 +494,7 @@ impl Session {
         // everywhere.
         self.tick_countdown();
         for (human, car) in self.humans.iter_mut().zip(&self.cars) {
-            human.trails = ShownTrails::of(car);
+            human.trails.refresh(car);
         }
         // A resimulated tick's are laid already.
         if run == TickRun::First {

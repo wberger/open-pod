@@ -10,7 +10,7 @@ use open_pod_physics::{
 };
 
 use crate::session::car_pose;
-use crate::trails::ShownTrails;
+use crate::trails::CachedTrails;
 
 /// The name of a human until the race is given one.
 const HUMAN_NAME: &str = "Player";
@@ -50,7 +50,7 @@ pub(crate) struct Human {
     /// The last two ticks, what the display blends between.
     pub(crate) pose: (CarPose, CarPose),
     /// The trails as of the older of those ticks: the newest would show ahead of the wheels.
-    pub(crate) trails: ShownTrails,
+    pub(crate) trails: CachedTrails,
     /// What the race announced since the HUD last took it.
     pub(crate) announcements: Vec<RaceMessage>,
     /// The gap messages asked for since then: to the car ahead, to the car behind.
@@ -70,7 +70,7 @@ impl Human {
             latch: InputLatch::default(),
             roll,
             pose: (pose, pose),
-            trails: ShownTrails::default(),
+            trails: CachedTrails::default(),
             announcements: Vec::new(),
             gap_requests: GapRequests::default(),
             pilot: None,

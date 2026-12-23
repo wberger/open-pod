@@ -16,7 +16,9 @@ use open_pod_mesh::{
     SceneOptions, SignPlace, SignPlayer, TextureAtlas, TrackScene, VehicleScene,
     build_lit_vertices, sign_frame, trail_mesh, trail_positions, trail_white,
 };
-use open_pod_physics::{AnimationPlayer, Car, PLUME_QUADS, RIBBON_QUADS, WHEELS};
+use open_pod_physics::{
+    AnimationPlayer, Car, PLUME_QUADS, RIBBON_QUADS, SkidMarks, TyreSmoke, WHEELS,
+};
 use open_pod_render::{
     CarLight, CarLook, ClipPlanes, Culling, FlareView, Frustum, GpuScene, GpuSkidMarks, GpuSky,
     GpuSmoke, GpuTrack, LensFlare, Occluders, PartLight, SpecularView, Viewport,
@@ -30,13 +32,13 @@ use crate::hud::{GameHud, Label};
 use crate::look;
 use crate::rear_view::RearView;
 use crate::session::{PLAYER, Session};
-use crate::trails::ShownTrails;
+use crate::trails::{VisibleTrails, mark_quads, refresh_cache, smoke_quads};
 
 /// A car's skid marks and smoke on the GPU, with what was last uploaded.
 struct GpuTrails {
     skid_marks: GpuSkidMarks,
     smoke: GpuSmoke,
-    uploaded: ShownTrails,
+    uploaded: (Option<SkidMarks>, Option<TyreSmoke>),
 }
 
 impl GpuTrails {
@@ -44,39 +46,39 @@ impl GpuTrails {
         Ok(Self {
             skid_marks: GpuSkidMarks::upload(rl, thread, &trail_mesh(RIBBON_QUADS * WHEELS))?,
             smoke: GpuSmoke::upload(rl, thread, &trail_mesh(PLUME_QUADS * WHEELS))?,
-            uploaded: ShownTrails::default(),
+            uploaded: (None, None),
         })
     }
 
-    /// Uploads `shown` where it changed; what shows nothing is not drawn and needs none.
-    fn update(&mut self, shown: &ShownTrails) {
-        if self.uploaded.marks != shown.marks {
-            self.uploaded.marks.clone_from(&shown.marks);
-            if !shown.marks.is_empty() {
-                let positions = trail_positions(shown.marks.iter().copied());
-                self.skid_marks.set_positions(&positions);
-            }
+    /// Uploads `trails` when they changed: comparing is far cheaper than converting, and most
+    /// marks lie still. What shows nothing is not drawn and needs none.
+    fn update(&mut self, trails: VisibleTrails<'_>) {
+        let (marks, smoke) = &mut self.uploaded;
+        if refresh_cache(marks, trails.marks)
+            && let Some(marks) = marks
+        {
+            self.skid_marks
+                .set_positions(&trail_positions(mark_quads(marks)));
         }
 
-        if self.uploaded.smoke != shown.smoke {
-            self.uploaded.smoke.clone_from(&shown.smoke);
-            if !shown.smoke.is_empty() {
-                let quads = shown.smoke.iter();
-                let positions = trail_positions(quads.clone().map(|quad| quad.map(|(at, _)| at)));
-                let colors = trail_white(quads.map(|quad| quad.map(|(_, alpha)| alpha)));
-                self.smoke.update(&positions, &colors);
-            }
+        if refresh_cache(smoke, trails.smoke)
+            && let Some(smoke) = smoke
+        {
+            let positions = smoke_quads(smoke).map(|quad| quad.map(|(at, _)| at));
+            let colors = smoke_quads(smoke).map(|quad| quad.map(|(_, alpha)| alpha));
+            let (positions, colors) = (trail_positions(positions), trail_white(colors));
+            self.smoke.update(&positions, &colors);
         }
     }
 
     fn draw_marks(&self, d: &mut impl RaylibDraw3D) {
-        if !self.uploaded.marks.is_empty() {
+        if self.uploaded.0.is_some() {
             self.skid_marks.draw(d);
         }
     }
 
     fn draw_smoke(&self, d: &mut impl RaylibDraw3D) {
-        if !self.uploaded.smoke.is_empty() {
+        if self.uploaded.1.is_some() {
             self.smoke.draw(d);
         }
     }

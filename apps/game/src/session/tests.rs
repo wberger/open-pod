@@ -1038,6 +1038,7 @@ fn a_restored_race_runs_on_as_never_left() {
 /// not its checksum, and a rollback lays none twice.
 #[test]
 fn the_computer_drivers_trails_are_the_displays_only() {
+    use crate::trails::{VisibleTrails, mark_quads, smoke_quads};
     use open_pod_physics::{Input, SkidMarks, TyreSmoke};
     /// The followed marks may miss a tick's last corrections of the car, in world units.
     const TOLERANCE: f32 = 0.1;
@@ -1072,17 +1073,25 @@ fn the_computer_drivers_trails_are_the_displays_only() {
         if tick % 100 == 0 {
             let saved = a.snapshot();
             a.step_tick(&driving, &[], TickRun::First);
-            let shown: Vec<_> = a.trails().skip(2).cloned().collect();
+            let owned = |t: VisibleTrails<'_>| {
+                let marks: Vec<_> = t.marks.into_iter().flat_map(mark_quads).collect();
+                let smoke: Vec<_> = t.smoke.into_iter().flat_map(smoke_quads).collect();
+                (marks, smoke)
+            };
+            let shown: Vec<_> = a.trails().skip(2).map(owned).collect();
             a.restore(&saved);
             a.step_tick(&driving, &[], TickRun::Resimulated);
-            assert!(shown.iter().eq(a.trails().skip(2)), "laid twice at {tick}");
+            assert!(
+                shown.into_iter().eq(a.trails().skip(2).map(owned)),
+                "laid twice at {tick}"
+            );
             b.step_tick(&driving, &[], TickRun::First);
             c.step_tick(&driving, &[], TickRun::First);
         }
 
         for shown in a.trails().skip(2) {
-            marked += usize::from(!shown.marks.is_empty());
-            smoked += usize::from(!shown.smoke.is_empty());
+            marked += usize::from(shown.marks.is_some());
+            smoked += usize::from(shown.smoke.is_some());
         }
     }
     assert!(marked > 0 && smoked > 0, "{marked} {smoked}");
@@ -1093,9 +1102,9 @@ fn the_computer_drivers_trails_are_the_displays_only() {
     a.step_tick(&driving, &[], TickRun::First);
     let (mut corners, mut matched) = (0, 0);
     for (shown, car) in a.trails().skip(2).zip(&c.cars[2..]) {
-        let laid = ShownTrails::of(car).marks;
-        for corner in shown.marks.iter().flatten() {
-            let near = |other: &[f32; 3]| Vec3::from(*corner).distance(Vec3::from(*other));
+        let laid: Vec<_> = car.skid_marks.iter().flat_map(mark_quads).collect();
+        for corner in shown.marks.into_iter().flat_map(mark_quads).flatten() {
+            let near = |other: &[f32; 3]| Vec3::from(corner).distance(Vec3::from(*other));
             corners += 1;
             matched += usize::from(laid.iter().flatten().any(|other| near(other) < TOLERANCE));
         }
