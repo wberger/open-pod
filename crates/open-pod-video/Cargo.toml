@@ -9,10 +9,11 @@ publish.workspace = true
 
 [features]
 # FFmpeg linked into the program: needs its static libraries in FFMPEG_DIR.
-static-ffmpeg = ["ffmpeg-next/static"]
+static-ffmpeg = ["ffmpeg-next/static", "open-pod-music/static-ffmpeg"]
 
 [dependencies]
 ffmpeg-next.workspace = true
+open-pod-music.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

@@ -12,7 +12,6 @@
 mod clock;
 mod error;
 mod film;
-mod music;
 mod reel;
 mod reorder;
 mod stage;
@@ -20,6 +19,5 @@ mod stage;
 pub use clock::Clock;
 pub use error::VideoError;
 pub use film::{Decoded, Film};
-pub use music::Music;
 pub use reel::{Picture, Reel};
 pub use stage::{Rect, Stage};

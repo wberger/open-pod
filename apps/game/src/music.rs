@@ -15,7 +15,7 @@ use std::thread;
 use std::time::Duration;
 
 use open_pod_audio::Music;
-use open_pod_video::Music as MusicFile;
+use open_pod_music::Music as MusicFile;
 
 use crate::speakers::OUTPUT_RATE;
 

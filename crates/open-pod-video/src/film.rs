@@ -8,18 +8,16 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 
-use ffmpeg::format::{Pixel, Sample, sample};
-use ffmpeg::software::{resampling, scaling};
-use ffmpeg::{ChannelLayout, codec, decoder, frame, media};
+use ffmpeg::format::Pixel;
+use ffmpeg::software::scaling;
+use ffmpeg::{codec, decoder, frame, media};
 use ffmpeg_next as ffmpeg;
+use open_pod_music::Sound;
 
 use crate::reorder::{Reorder, Slot};
 use crate::{Picture, VideoError};
 
-/// Interleaved stereo.
-const CHANNELS: usize = 2;
 const MILLISECONDS: i64 = 1000;
-const TITLE: &str = "title";
 const MICROSECONDS_PER_MS: i64 = 1000;
 /// How far before the held picture decoding starts: a key picture lies within.
 const SEEK_LEAD_MS: u32 = 2000;
@@ -53,15 +51,6 @@ struct Pictures {
     duration: i64,
     /// Indeo 4's display order, and each sent packet's slot by timestamp.
     reorder: Option<(Reorder, HashMap<i64, Slot>)>,
-}
-
-pub(crate) struct Sound {
-    pub(crate) stream: usize,
-    name: Option<String>,
-    decoder: decoder::Audio,
-    rate: u32,
-    /// Made for the first decoded frame's format.
-    resampler: Option<resampling::Context>,
 }
 
 impl Film {
@@ -132,7 +121,7 @@ impl Film {
 
     /// The sound track's title, such as `FRENCH.AVI Audio #1`.
     pub fn sound_name(&self) -> Option<&str> {
-        self.sound.as_ref()?.name.as_deref()
+        self.sound.as_ref()?.name()
     }
 
     /// The next picture or sound in file order; `None` at the end.
@@ -190,10 +179,14 @@ impl Film {
                     }
                     self.pictures.decoder.send_packet(&packet)?;
                     self.pictures.receive(&mut self.decoded)?;
-                } else if let Some(sound) =
-                    self.sound.as_mut().filter(|s| s.stream == packet.stream())
+                } else if let Some(sound) = self
+                    .sound
+                    .as_mut()
+                    .filter(|s| s.stream() == packet.stream())
                 {
-                    sound.send(Some(&packet), &mut self.decoded)?;
+                    let mut frames = Vec::new();
+                    sound.send(Some(&packet), &mut frames)?;
+                    self.decoded.extend(frames.into_iter().map(Decoded::Sound));
                 }
             }
             Err(ffmpeg::Error::Eof) => {
@@ -205,7 +198,9 @@ impl Film {
                         .extend(reorder.flush().into_iter().map(Decoded::Picture));
                 }
                 if let Some(sound) = &mut self.sound {
-                    sound.send(None, &mut self.decoded)?;
+                    let mut frames = Vec::new();
+                    sound.send(None, &mut frames)?;
+                    self.decoded.extend(frames.into_iter().map(Decoded::Sound));
                 }
             }
             Err(error) => return Err(error.into()),
@@ -280,73 +275,4 @@ fn tight_rows(rgba: &frame::Video) -> Vec<u8> {
         .flat_map(|line| &line[..row])
         .copied()
         .collect()
-}
-
-impl Sound {
-    /// A sound stream's decoder, to stereo float at `rate`.
-    pub(crate) fn open(stream: &ffmpeg::Stream<'_>, rate: u32) -> Result<Self, VideoError> {
-        Ok(Self {
-            stream: stream.index(),
-            name: stream.metadata().get(TITLE).map(str::to_owned),
-            decoder: codec::Context::from_parameters(stream.parameters())?
-                .decoder()
-                .audio()?,
-            rate,
-            resampler: None,
-        })
-    }
-
-    /// Feeds the decoder a packet, or the end with `None`; what it gives goes to `out`.
-    pub(crate) fn send(
-        &mut self,
-        packet: Option<&ffmpeg::Packet>,
-        out: &mut VecDeque<Decoded>,
-    ) -> Result<(), VideoError> {
-        match packet {
-            Some(packet) => self.decoder.send_packet(packet)?,
-            None => self.decoder.send_eof()?,
-        }
-        self.receive(out)
-    }
-
-    fn receive(&mut self, out: &mut VecDeque<Decoded>) -> Result<(), VideoError> {
-        let mut decoded = frame::Audio::empty();
-        loop {
-            match self.decoder.receive_frame(&mut decoded) {
-                Ok(()) => {}
-                Err(error) if drained(error) => return Ok(()),
-                Err(error) => return Err(error.into()),
-            }
-            // MS-ADPCM frames name no layout, which the resampler would take for a change:
-            // the count's usual layout stands for it.
-            let channels = ChannelLayout::default(i32::from(decoded.channels()));
-            decoded.set_channel_layout(channels);
-            let resampler = match &mut self.resampler {
-                Some(resampler) => resampler,
-                None => self.resampler.insert(resampling::Context::get(
-                    decoded.format(),
-                    channels,
-                    decoded.rate(),
-                    Sample::F32(sample::Type::Packed),
-                    ChannelLayout::STEREO,
-                    self.rate,
-                )?),
-            };
-            // Room for the rate's change and what the resampler holds back.
-            let room = decoded.samples() * self.rate as usize / decoded.rate() as usize * 2 + 64;
-            let mut stereo = frame::Audio::new(
-                Sample::F32(sample::Type::Packed),
-                room,
-                ChannelLayout::STEREO,
-            );
-            resampler.run(&decoded, &mut stereo)?;
-            let samples = stereo.samples() * CHANNELS;
-            let floats = stereo.plane::<(f32, f32)>(0);
-            let mut sound = Vec::with_capacity(samples);
-            for &(left, right) in floats.iter().take(stereo.samples()) {
-                sound.extend([left, right]);
-            }
-            out.push_back(Decoded::Sound(sound));
-        }
-    }
 }

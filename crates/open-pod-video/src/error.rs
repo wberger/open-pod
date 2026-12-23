@@ -10,7 +10,7 @@ pub enum VideoError {
     /// The file has no video stream.
     #[error("no pictures in the film")]
     NoPictures,
-    /// The file has no sound stream.
-    #[error("no sound in the file")]
-    NoSound,
+    /// The film's sound failed.
+    #[error("sound: {0}")]
+    Sound(#[from] open_pod_music::MusicError),
 }

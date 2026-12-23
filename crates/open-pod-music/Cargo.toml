@@ -1,6 +1,6 @@
 [package]
-name = "open-pod-flac"
-description = "CD audio encoded to FLAC through FFmpeg"
+name = "open-pod-music"
+description = "Sound through FFmpeg: decoded to stereo float at the output's rate, CD audio encoded to FLAC"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,7 +16,7 @@ ffmpeg-next.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-open-pod-video.workspace = true
+open-pod-data.workspace = true
 
 [lints]
 workspace = true

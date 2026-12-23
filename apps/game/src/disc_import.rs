@@ -21,7 +21,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
 use open_pod_disc::{Disc, DiscError, EntryKind};
-use open_pod_flac::{FlacError, encode_flac};
+use open_pod_music::{MusicError, encode_flac};
 
 /// The game folder's name in the save folder.
 pub(crate) const GAME_DIR: &str = "game";
@@ -58,7 +58,7 @@ pub(crate) enum ImportError {
     #[error("disc image: {0}")]
     Disc(#[from] DiscError),
     #[error("music: {0}")]
-    Music(#[from] FlacError),
+    Music(#[from] MusicError),
     #[error("{0}")]
     Io(#[from] std::io::Error),
 }
@@ -214,8 +214,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use open_pod_data::DATA_DIR_ENV;
-    use open_pod_flac::CD_RATE;
-    use open_pod_video::Music;
+    use open_pod_music::{CD_RATE, Music};
 
     use super::*;
 
