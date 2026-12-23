@@ -10,6 +10,9 @@ pub enum VideoError {
     /// The file has no video stream.
     #[error("no pictures in the film")]
     NoPictures,
+    /// Reading the input failed.
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
     /// The file has no sound stream.
     #[error("no sound in the file")]
     NoSound,

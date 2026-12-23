@@ -64,8 +64,8 @@ const CHAMPIONSHIP_DIR: &str = "ChShip";
 const VIDEO_DIR: &str = "BINARY/VIDEO";
 const CREDIT_PAGES: &str = "CREDITS.BVB";
 /// The race music in the game folder, as GOG's `glide2x.dll` plays it for the CD's track 2: a
-/// wave file first, then an MP3.
-const MUSIC_FILES: [&str; 2] = ["Track02.wav", "Track02.mp3"];
+/// wave file first, then an MP3. Between them the FLAC a disc image's import makes.
+const MUSIC_FILES: [&str; 3] = ["Track02.wav", "Track02.flac", "Track02.mp3"];
 
 /// A language with texts on the CD.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -832,7 +832,8 @@ mod tests {
         );
     }
 
-    /// The wave file before the MP3, whatever their case; nothing without either.
+    /// The wave file before the FLAC, the FLAC before the MP3, whatever their case; nothing
+    /// without any.
     #[test]
     fn the_music_is_found_beside_data() {
         let folder = std::env::temp_dir().join(format!("pod-music-{}", std::process::id()));
@@ -849,6 +850,8 @@ mod tests {
         let expected = |name: &str| Some(folder.join(name).to_string_lossy().to_lowercase());
         std::fs::write(folder.join("track02.MP3"), []).unwrap();
         assert_eq!(found(), expected("track02.MP3"));
+        std::fs::write(folder.join("Track02.flac"), []).unwrap();
+        assert_eq!(found(), expected("Track02.flac"));
         std::fs::write(folder.join("Track02.wav"), []).unwrap();
         assert_eq!(found(), expected("Track02.wav"));
         std::fs::remove_dir_all(&folder).unwrap();

@@ -82,7 +82,8 @@ pub(crate) struct Cli {
     #[arg(long, value_enum)]
     pub(crate) intro: Option<Intro>,
 
-    /// The race music: GOG's `Track02.mp3` (or `.wav`) beside `DATA`, for the CD's track 2.
+    /// The race music: GOG's `Track02.mp3` (or `.wav`, or a disc image's `.flac`) beside `DATA`, for
+    /// the CD's track 2.
     #[arg(long, value_enum, default_value_t = Playback::On)]
     pub(crate) music: Playback,
 
