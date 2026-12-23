@@ -1,7 +1,7 @@
 # open-pod
 
 open-pod aims to re-implement [*POD*](https://en.wikipedia.org/wiki/POD_(video_game)) (Planet of
-Death, 1997) in Rust: using the original's data, it replicates the graphics, menus, game modes,
+Death, 1997): using the original's data, it replicates the graphics, menus, game modes,
 physics and AI as closely as possible, while adapting it to modern systems.
 
 open-pod is not affiliated with or endorsed by the rights holder of POD. It contains none of the
@@ -391,7 +391,7 @@ Thanks to [Nico Bendlin](https://nicode.net/) for his early documentation of the
 Decades ago, it gave me the idea of re-implementing POD.
 
 Huge thanks also to [Syroot](https://gitlab.com/Syroot). After I had given up my first prototype,
-his repositories, documenting the data formats in even more detail, revived my interest and
+their repositories, documenting the data formats in even more detail, revived my interest and
 helped this project greatly.
 
 Their work for the POD community is awesome.
