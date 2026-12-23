@@ -29,6 +29,7 @@ open-pod-input = { path = "crates/open-pod-input" }
 open-pod-menu = { path = "crates/open-pod-menu" }
 open-pod-frame = { path = "crates/open-pod-frame" }
 open-pod-video = { path = "crates/open-pod-video" }
+open-pod-flac = { path = "crates/open-pod-flac" }
 open-pod-net = { path = "crates/open-pod-net" }
 open-pod-iroh = { path = "crates/open-pod-iroh" }
 

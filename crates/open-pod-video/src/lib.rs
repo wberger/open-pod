@@ -12,7 +12,6 @@
 mod clock;
 mod error;
 mod film;
-mod flac;
 mod music;
 mod reel;
 mod reorder;
@@ -21,7 +20,6 @@ mod stage;
 pub use clock::Clock;
 pub use error::VideoError;
 pub use film::{Decoded, Film};
-pub use flac::{CD_RATE, encode_flac};
 pub use music::Music;
 pub use reel::{Picture, Reel};
 pub use stage::{Rect, Stage};
