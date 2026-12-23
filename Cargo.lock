@@ -2510,6 +2510,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "open-pod-disc"
+version = "1.3.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "open-pod-formats"
 version = "1.3.0"
 dependencies = [
