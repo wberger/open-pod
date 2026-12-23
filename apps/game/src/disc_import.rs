@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! A POD disc's image imported into a game folder: the data track's `DATA`, and the audio track
-//! as `Track02.flac` beside it, where the game looks for them.
+//! A POD disc's image imported into a folder the player chooses: the data track's `DATA`, and the
+//! audio track as `Track02.flac` beside it, where the game looks for them.
 //!
 //! ```text
-//!  .cue ─▶ Disc ─┬─ ISO 9660: DATA/… ──── copied ──▶ game.part/DATA/…
-//!                └─ audio track ── FLAC encoded ──▶ game.part/Track02.flac
-//!                                   done: game.part ─ renamed ─▶ game
+//!  .cue ─▶ Disc ─┬─ ISO 9660: DATA/… ──── copied ──▶ open-pod-import.part/DATA/…
+//!                └─ audio track ── FLAC encoded ──▶ open-pod-import.part/Track02.flac
+//!                         done: both moved into the folder, the part folder removed
 //! ```
 //!
-//! The folder gets its name only when complete: a cancelled or failed import leaves nothing the
-//! next start would take for the game's data.
+//! They get their names only when complete: a cancelled or failed import leaves nothing the next
+//! start would take for the game's data. A folder that already holds them is refused: nothing of
+//! the player's is overwritten.
 
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
@@ -23,10 +24,8 @@ use std::thread;
 use open_pod_disc::{Disc, DiscError, EntryKind};
 use open_pod_music::{MusicError, encode_flac};
 
-/// The game folder's name in the save folder.
-pub(crate) const GAME_DIR: &str = "game";
 /// The folder an import fills before it is complete.
-const PART_DIR: &str = "game.part";
+const PART_DIR: &str = "open-pod-import.part";
 /// The disc's data folder, and what shows it is POD's.
 const DATA_DIR: &str = "DATA";
 const BINARY_DIR: &str = "DATA/BINARY";
@@ -55,6 +54,8 @@ pub(crate) struct Progress {
 pub(crate) enum ImportError {
     #[error("not a POD disc: no DATA/BINARY")]
     NotPodDisc,
+    #[error("{0} already holds {1}: choose another folder")]
+    Occupied(PathBuf, &'static str),
     #[error("disc image: {0}")]
     Disc(#[from] DiscError),
     #[error("music: {0}")]
@@ -72,13 +73,18 @@ pub(crate) enum Imported {
     Cancelled,
 }
 
-/// Imports the image of `cue` into `folder/game`, replacing an earlier import. `progress` hears
-/// how far it is and may stop it.
+/// Imports the image of `cue` into `folder`. `progress` hears how far it is and may stop it.
 pub(crate) fn import(
     cue: &Path,
     folder: &Path,
     progress: &mut impl FnMut(Progress) -> ControlFlow<()>,
 ) -> Result<Imported, ImportError> {
+    for name in [DATA_DIR, MUSIC_FILE] {
+        if holds(folder, name)? {
+            return Err(ImportError::Occupied(folder.to_path_buf(), name));
+        }
+    }
+
     let part = folder.join(PART_DIR);
     if part.exists() {
         fs::remove_dir_all(&part)?;
@@ -93,12 +99,21 @@ pub(crate) fn import(
         return Ok(Imported::Cancelled);
     }
 
-    let game = folder.join(GAME_DIR);
-    if game.exists() {
-        fs::remove_dir_all(&game)?;
+    for name in [DATA_DIR, MUSIC_FILE] {
+        let made = part.join(name);
+        if made.exists() {
+            fs::rename(made, folder.join(name))?;
+        }
     }
-    fs::rename(&part, &game)?;
-    Ok(Imported::Done(game.join(DATA_DIR)))
+    fs::remove_dir(&part)?;
+    Ok(Imported::Done(folder.join(DATA_DIR)))
+}
+
+/// `folder` has an entry `name`, in any case: Windows and macOS would take it for the same.
+fn holds(folder: &Path, name: &str) -> std::io::Result<bool> {
+    Ok(fs::read_dir(folder)?
+        .flatten()
+        .any(|entry| entry.file_name().eq_ignore_ascii_case(name)))
 }
 
 /// Writes the disc's `DATA` and music into `part`.
@@ -177,7 +192,7 @@ pub(crate) struct ImportJob {
 }
 
 impl ImportJob {
-    /// Starts importing the image of `cue` into `folder/game`.
+    /// Starts importing the image of `cue` into `folder`.
     pub(crate) fn start(cue: PathBuf, folder: PathBuf) -> std::io::Result<Self> {
         let (sender, events) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -288,16 +303,13 @@ mod tests {
             ControlFlow::Continue(())
         })
         .unwrap();
-        assert_eq!(
-            imported,
-            Imported::Done(folder.join(GAME_DIR).join(DATA_DIR))
-        );
+        assert_eq!(imported, Imported::Done(folder.join(DATA_DIR)));
         assert!(!folder.join(PART_DIR).exists());
         for progress in last.values() {
             assert_eq!(progress.done, progress.total, "{progress:?}");
         }
 
-        let imported = files(&folder.join(GAME_DIR).join(DATA_DIR));
+        let imported = files(&folder.join(DATA_DIR));
         let original = files(Path::new(&original));
         assert_eq!(
             imported.keys().collect::<Vec<_>>(),
@@ -310,7 +322,7 @@ mod tests {
             );
         }
 
-        let mut music = Music::open(&folder.join(GAME_DIR).join(MUSIC_FILE), CD_RATE).unwrap();
+        let mut music = Music::open(&folder.join(MUSIC_FILE), CD_RATE).unwrap();
         let mut samples = 0;
         while let Some(frames) = music.decode().unwrap() {
             samples += frames.len() as u64;
@@ -320,14 +332,13 @@ mod tests {
         fs::remove_dir_all(folder).unwrap();
     }
 
-    /// A cancelled import leaves neither `game.part` nor `game`; an earlier import stays.
+    /// A cancelled import leaves nothing behind.
     #[test]
     fn cancelled_import_leaves_nothing() {
         let Some(cue) = gold_cue() else {
             return;
         };
         let folder = scratch("cancel");
-        fs::create_dir_all(folder.join(GAME_DIR)).unwrap();
         let mut calls = 0;
         let imported = import(&cue, &folder, &mut |_| {
             calls += 1;
@@ -339,9 +350,22 @@ mod tests {
         })
         .unwrap();
         assert_eq!(imported, Imported::Cancelled);
-        assert!(!folder.join(PART_DIR).exists());
-        assert!(folder.join(GAME_DIR).exists());
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A folder that holds `DATA` or the music, in any case, is refused and left as it was.
+    #[test]
+    fn occupied_folder_is_refused() {
+        for name in ["data", "TRACK02.FLAC"] {
+            let folder = scratch("occupied");
+            fs::create_dir_all(folder.join(name)).unwrap();
+            let cue = folder.join("x.cue");
+            let result = import(&cue, &folder, &mut |_| ControlFlow::Continue(()));
+            assert!(matches!(result, Err(ImportError::Occupied(..))), "{name}");
+            assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+            fs::remove_dir_all(folder).unwrap();
+        }
     }
 
     /// A cue sheet whose data track is no ISO 9660 fails and leaves nothing.

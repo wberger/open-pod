@@ -40,14 +40,18 @@ pub fn locate_data_dir(explicit: Option<&Path>) -> Option<PathBuf> {
             path.display()
         );
     }
-    let program = program_dir_of(
-        env::var_os(APPIMAGE_ENV).map(PathBuf::from),
-        env::current_exe().ok(),
-    );
-    if let Some(data) = program.as_deref().and_then(data_dir_in) {
+    if let Some(data) = program_dir().as_deref().and_then(data_dir_in) {
         return Some(data);
     }
     data_dir_in(&env::current_dir().ok()?)
+}
+
+/// The program's folder, where the game's data is found without asking: see [`program_dir_of`].
+pub fn program_dir() -> Option<PathBuf> {
+    program_dir_of(
+        env::var_os(APPIMAGE_ENV).map(PathBuf::from),
+        env::current_exe().ok(),
+    )
 }
 
 /// The program's folder: an `AppImage`'s file's, a macOS app's
