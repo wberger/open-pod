@@ -25,8 +25,8 @@ use crate::{Filtering, GpuTexture, RenderError, SpriteShader, Viewport};
 /// Palette index 0 is transparent.
 const TRANSPARENT: u8 = 0;
 
-/// Glyph pages by chapter name and page index.
-type Pages = HashMap<(String, usize), GpuTexture>;
+/// Glyph pages by chapter name, in page order.
+type Pages = HashMap<String, Vec<GpuTexture>>;
 
 /// The HUD's glyph pages in GPU memory.
 pub struct GpuHud {
@@ -47,7 +47,8 @@ impl GpuHud {
                 continue;
             };
             let size = chapter.chapter.page_size;
-            for (index, page) in chapter.chapter.pages.iter().enumerate() {
+            let mut textures = Vec::with_capacity(chapter.chapter.pages.len());
+            for page in &chapter.chapter.pages {
                 let mut image = RgbaImage::filled(size, size, [0; 4]);
                 for (y, row) in page.chunks_exact(size).enumerate() {
                     for (pixel, &texel) in image.row_mut(y).iter_mut().zip(row) {
@@ -57,8 +58,9 @@ impl GpuHud {
                     }
                 }
                 let texture = GpuTexture::upload(rl, thread, &image, Filtering::Nearest)?;
-                pages.insert((chapter.name.clone(), index), texture);
+                textures.push(texture);
             }
+            pages.insert(chapter.name.clone(), textures);
         }
         Ok(Self {
             pages,
@@ -148,9 +150,11 @@ fn draw_glyphs(
     tint: Color,
 ) {
     {
-        let chapter = &fonts.get(font).chapter;
+        let Some(chapter) = pages.get(&fonts.get(font).chapter) else {
+            return;
+        };
         for placed in fonts.place(font, x, y, text, size) {
-            let Some(page) = pages.get(&(chapter.clone(), placed.glyph.page)) else {
+            let Some(page) = chapter.get(placed.glyph.page) else {
                 continue;
             };
             let glyph = placed.glyph;

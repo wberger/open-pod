@@ -579,6 +579,8 @@ pub struct GpuScene {
     models: Vec<MergedModel>,
     /// With [`PartLight::Shader`], where its faces' shader takes the light.
     lit: Option<LitLocations>,
+    /// Where the faces' shader takes the emissive colour.
+    emissive: i32,
     // raylib does not free material textures or shaders together with a model, so these
     // only have to outlive the draw calls; declaring them last drops them last anyway.
     atlas: GpuTexture,
@@ -608,6 +610,7 @@ impl GpuScene {
         };
         let mut faces = rl.load_shader_from_memory(thread, Some(vertex_shader), Some(faces_fs));
         let lit = matches!(light, PartLight::Shader(_)).then(|| LitLocations::of(&faces));
+        let emissive = faces.get_shader_location("emissive");
         let loc = faces.get_shader_location("glide");
         faces.set_shader_value(loc, glide);
         let loc = faces.get_shader_location("gameView");
@@ -649,6 +652,7 @@ impl GpuScene {
         Ok(Self {
             models,
             lit,
+            emissive,
             atlas,
             shaders: [faces, shadows],
         })
@@ -783,8 +787,10 @@ impl GpuScene {
     /// (`open_pod_mesh::light::repair_emissive`).
     pub fn set_emissive(&mut self, emissive: [f32; 3]) {
         let [faces, _] = &mut self.shaders;
-        let loc = faces.get_shader_location("emissive");
-        faces.set_shader_value(loc, Vector3::new(emissive[0], emissive[1], emissive[2]));
+        faces.set_shader_value(
+            self.emissive,
+            Vector3::new(emissive[0], emissive[1], emissive[2]),
+        );
     }
 
     /// The car's light for its next draws; only with [`PartLight::Shader`].

@@ -13,6 +13,9 @@ use raylib::prelude::*;
 use crate::track::filtering;
 use crate::{FillMode, Filtering, GpuModel, GpuTexture, RenderError, convert};
 
+/// A uniform location the shader lacks: raylib skips setting it.
+const NO_UNIFORM: i32 = -1;
+
 /// Vertex shader of sky and panorama: passes the world position on.
 const SKY_VS: &str = r"#version 330
 in vec3 vertexPosition;
@@ -221,6 +224,8 @@ struct Pass {
     model: GpuModel,
     shader: Shader,
     eye: i32,
+    /// The plane's scroll; [`NO_UNIFORM`] in the panorama.
+    scroll: i32,
     _texture: GpuTexture,
 }
 
@@ -327,9 +332,8 @@ impl GpuSky {
         if let Some((pass, plane)) = &mut self.plane
             && plane.is_visible_from(eye)
         {
-            let scroll_loc = pass.shader.get_shader_location("scroll");
             pass.shader
-                .set_shader_value(scroll_loc, seconds * plane.scroll_per_second);
+                .set_shader_value(pass.scroll, seconds * plane.scroll_per_second);
             pass.shader.set_shader_value(pass.eye, convert::vec3(eye));
             pass.model.set_transform(Mat4::from_translation(eye));
             pass.model.draw(d, FillMode::Solid);
@@ -409,6 +413,7 @@ fn upload_plane(
     Ok(Pass {
         model,
         eye: shader.get_shader_location("eye"),
+        scroll: shader.get_shader_location("scroll"),
         shader,
         _texture: texture,
     })
@@ -457,6 +462,7 @@ fn upload_panorama(
     Ok(Pass {
         model,
         eye: shader.get_shader_location("eye"),
+        scroll: NO_UNIFORM,
         shader,
         _texture: texture,
     })
