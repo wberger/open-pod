@@ -11,10 +11,8 @@ mod clipboard;
 mod correction;
 mod countdown;
 mod cross_fade;
-mod data_picker;
 mod demo;
 mod demo_director;
-#[expect(dead_code, reason = "the setup wizard uses it")]
 mod disc_import;
 mod display;
 #[cfg(test)]
@@ -45,6 +43,7 @@ mod race_start;
 mod rear_view;
 mod rivals;
 mod session;
+mod setup_wizard;
 mod speakers;
 mod track_audio;
 mod trails;
@@ -52,7 +51,7 @@ mod viewer;
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::Parser;
 use open_pod_data::{
     DirSource, GameData, Language, SAVE_DIR_ENV, SETTINGS_FILE, TrackDirection, data_dir_of,
@@ -72,6 +71,7 @@ use crate::music::Playback;
 use crate::pads::Pads;
 use crate::race_loop::{Peripherals, run_race};
 use crate::race_render::chrome_variant;
+use crate::setup_wizard::Setup;
 use crate::speakers::Speakers;
 
 const MICROS_PER_SECOND: f32 = 1e6;
@@ -270,34 +270,30 @@ enum RaceEnd {
 
 /// Why the game can't start without its data.
 const NO_DATA: &str = "POD data directory not found: choose the game's folder, put the game beside DATA, pass --data or set OPEN_POD_DATA_DIR";
+/// Said when the player leaves the setup wizard.
+const NO_DATA_HINT: &str = "no POD data: put open-pod beside the game's DATA, or start it again and choose the game's folder or disc image";
 
 /// Where the game's `DATA` came from.
 enum DataDir {
     /// `--data`, the variable, beside the program, or kept in `settings.toml`.
     Found(PathBuf),
-    /// Asked for: to be kept in `settings.toml`.
+    /// Chosen in the setup wizard: to be kept in `settings.toml`.
     Chosen(PathBuf),
 }
 
-/// The game's `DATA`: `--data`, else found, else kept in the settings, else asked for.
-fn data_dir(cli: &Cli, saves: Option<&Path>) -> Result<DataDir> {
+/// The game's `DATA` without asking: `--data`, else found, else kept in the settings.
+fn found_data_dir(cli: &Cli, saves: Option<&Path>) -> Result<Option<PathBuf>> {
     if let Some(data) = locate_data_dir(cli.data.as_deref()) {
-        return Ok(DataDir::Found(data));
+        return Ok(Some(data));
     }
     if cli.data.is_some() {
         anyhow::bail!(NO_DATA);
     }
 
-    let kept = saves
+    Ok(saves
         .and_then(|saves| std::fs::read_to_string(saves.join(SETTINGS_FILE)).ok())
         .and_then(|text| open_pod_menu::data_dir_in_settings(&text))
-        .and_then(|path| data_dir_of(&path));
-    if let Some(data) = kept {
-        return Ok(DataDir::Found(data));
-    }
-
-    let data = data_picker::pick_data_dir().context(NO_DATA)?;
-    Ok(DataDir::Chosen(data))
+        .and_then(|path| data_dir_of(&path)))
 }
 
 fn main() -> Result<()> {
@@ -305,7 +301,34 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
 
     let saves = locate_save_dir(cli.save_dir.as_deref());
-    let data_dir = data_dir(&cli, saves.as_deref())?;
+    let found = found_data_dir(&cli, saves.as_deref())?;
+
+    let mut builder = raylib::init();
+    builder
+        .size(WIDTH as i32, HEIGHT as i32)
+        .title("open-pod")
+        .resizable()
+        .msaa_4x()
+        .log_level(TraceLogLevel::LOG_WARNING);
+    let (mut rl, thread) = builder.build();
+    // Escape is the menus' and the race's, not the window's.
+    rl.set_exit_key(None);
+    let mut pads = Pads::start();
+
+    // Without the data, or asked to import, the setup wizard gets it.
+    let data_dir = match (found, cli.import.clone()) {
+        (Some(path), None) => DataDir::Found(path),
+        (_, import) => match setup_wizard::run(&mut rl, &thread, &mut pads, import) {
+            Setup::Data(path) => DataDir::Chosen(path),
+            Setup::Quit => {
+                log::info!("{NO_DATA_HINT}");
+                return Ok(());
+            }
+        },
+    };
+    // No system pointer: the menus draw their glove, the race none.
+    rl.hide_cursor();
+
     let root = match &data_dir {
         DataDir::Found(path) | DataDir::Chosen(path) => path.clone(),
     };
@@ -320,19 +343,6 @@ fn main() -> Result<()> {
         }
     }
 
-    let mut builder = raylib::init();
-    builder
-        .size(WIDTH as i32, HEIGHT as i32)
-        .title("open-pod")
-        .resizable()
-        .msaa_4x()
-        .log_level(TraceLogLevel::LOG_WARNING);
-    let (mut rl, thread) = builder.build();
-    // Escape is the menus' and the race's, not the window's.
-    rl.set_exit_key(None);
-    // No system pointer: the menus draw their glove, the race none.
-    rl.hide_cursor();
-
     let music = match cli.music {
         Playback::On => data.music_path(),
         Playback::Off => None,
@@ -341,7 +351,6 @@ fn main() -> Result<()> {
         log::info!("music: {}", path.display());
     }
     let speakers = Speakers::start(music);
-    let mut pads = Pads::start();
     let mut peripherals = Peripherals {
         speakers: &speakers,
         pads: &mut pads,

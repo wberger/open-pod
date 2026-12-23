@@ -16,9 +16,13 @@ pub(crate) struct Cli {
     #[arg(
         long,
         value_name = "DIR",
-        help = "The game's DATA directory [default: $OPEN_POD_DATA_DIR, else DATA beside the program or in the current directory, else the folder chosen before, else asked for]"
+        help = "The game's DATA directory [default: $OPEN_POD_DATA_DIR, else DATA beside the program or in the current directory, else the folder chosen before, else the setup wizard]"
     )]
     pub(crate) data: Option<PathBuf>,
+
+    /// Imports a POD disc's image (its cue sheet) into a folder the setup wizard asks for.
+    #[arg(long, value_name = "FILE.cue")]
+    pub(crate) import: Option<PathBuf>,
 
     #[arg(
         long,

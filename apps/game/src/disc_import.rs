@@ -218,6 +218,15 @@ impl ImportJob {
         self.events.try_iter()
     }
 
+    /// Blocks until the import has ended, and with it cleared up.
+    pub(crate) fn wait(&self) {
+        while let Ok(event) = self.events.recv() {
+            if matches!(event, ImportEvent::Finished(_)) {
+                break;
+            }
+        }
+    }
+
     /// Asks the import to stop; it ends with [`Imported::Cancelled`].
     pub(crate) fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
