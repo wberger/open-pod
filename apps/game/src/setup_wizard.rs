@@ -40,11 +40,15 @@ const BARS_TOP: f32 = 130.0;
 const BAR_SPACING: f32 = 80.0;
 const BAR_HEIGHT: f32 = 20.0;
 
-const BACKGROUND: Color = Color::new(20, 24, 32, 255);
-const TEXT: Color = Color::new(235, 235, 235, 255);
-const NOTE: Color = Color::new(150, 156, 168, 255);
-const FOCUS: Color = Color::new(52, 82, 132, 255);
-const BAR: Color = Color::new(90, 160, 100, 255);
+/// POD's menus: rusted metal, orange stencil titles, phosphor green on black for the focus.
+const BACKGROUND: Color = Color::new(34, 20, 10, 255);
+const TITLE: Color = Color::new(222, 128, 40, 255);
+const TEXT: Color = Color::new(232, 220, 196, 255);
+const NOTE: Color = Color::new(168, 136, 100, 255);
+const PANEL: Color = Color::new(8, 6, 4, 255);
+const GREEN: Color = Color::new(40, 235, 70, 255);
+/// The focus frame's width on the canvas.
+const FRAME: f32 = 2.0;
 
 const SOURCE_TITLE: &str = "Where is POD?";
 const SOURCE_NOTE: &str = "open-pod plays with the original game's data.";
@@ -485,16 +489,25 @@ impl Painter {
         d.draw_text_ex(&font, text, at, size, size / 10.0, color);
     }
 
+    /// `rect` from the canvas to the window.
+    fn place(&self, rect: Rectangle) -> Rectangle {
+        Rectangle::new(
+            self.origin.x + rect.x * self.scale,
+            self.origin.y + rect.y * self.scale,
+            rect.width * self.scale,
+            rect.height * self.scale,
+        )
+    }
+
     fn rect(&self, d: &mut RaylibDrawHandle<'_>, rect: Rectangle, color: Color) {
-        d.draw_rectangle_rec(
-            Rectangle::new(
-                self.origin.x + rect.x * self.scale,
-                self.origin.y + rect.y * self.scale,
-                rect.width * self.scale,
-                rect.height * self.scale,
-            ),
-            color,
-        );
+        d.draw_rectangle_rec(self.place(rect), color);
+    }
+
+    /// A black panel in a green frame: the focus, as POD's lit buttons.
+    fn lit(&self, d: &mut RaylibDrawHandle<'_>, rect: Rectangle) {
+        let placed = self.place(rect);
+        d.draw_rectangle_rec(placed, PANEL);
+        d.draw_rectangle_lines_ex(placed, FRAME * self.scale, GREEN);
     }
 
     /// `text` cut at its start to fit `width` at `size`: a long path keeps its end.
@@ -553,7 +566,7 @@ fn draw(d: &mut RaylibDrawHandle<'_>, wizard: &Wizard) {
                 MARGIN,
                 MARGIN,
                 TITLE_SIZE,
-                TEXT,
+                TITLE,
             );
             for (index, (label, progress)) in
                 [("Copying DATA", data), ("Encoding the music (FLAC)", music)]
@@ -571,7 +584,7 @@ fn draw(d: &mut RaylibDrawHandle<'_>, wizard: &Wizard) {
             painter.text(d, CANCEL_HINT, MARGIN, FOOTER_TOP, NOTE_SIZE, NOTE);
         }
         Step::Failed { message, .. } => {
-            painter.text(d, FAILED_TITLE, MARGIN, MARGIN, TITLE_SIZE, TEXT);
+            painter.text(d, FAILED_TITLE, MARGIN, MARGIN, TITLE_SIZE, TITLE);
             let width = CANVAS_WIDTH - 2.0 * MARGIN;
             for (index, line) in Painter::wrap(d, message, width, TEXT_SIZE)
                 .iter()
@@ -593,14 +606,17 @@ fn draw_choices(
     title: &str,
     note: &str,
 ) {
-    painter.text(d, title, MARGIN, MARGIN, TITLE_SIZE, TEXT);
+    painter.text(d, title, MARGIN, MARGIN, TITLE_SIZE, TITLE);
     painter.text(d, note, MARGIN, MARGIN + 42.0, NOTE_SIZE, NOTE);
     for (index, (label, item_note)) in wizard.items().iter().enumerate() {
         let rect = item_rect(index);
-        if index == focus {
-            painter.rect(d, rect, FOCUS);
-        }
-        painter.text(d, label, MARGIN, rect.y + 8.0, TEXT_SIZE, TEXT);
+        let color = if index == focus {
+            painter.lit(d, rect);
+            GREEN
+        } else {
+            TEXT
+        };
+        painter.text(d, label, MARGIN, rect.y + 8.0, TEXT_SIZE, color);
         let item_note = Painter::fit(d, item_note, CANVAS_WIDTH - 2.0 * MARGIN, NOTE_SIZE);
         painter.text(d, &item_note, MARGIN, rect.y + 30.0, NOTE_SIZE, NOTE);
     }
@@ -618,15 +634,17 @@ fn draw_bar(
     let fraction = progress.map_or(0.0, |p| p.done as f32 / p.total.max(1) as f32);
     let width = CANVAS_WIDTH - 2.0 * MARGIN;
     painter.text(d, label, MARGIN, top, TEXT_SIZE, TEXT);
+    painter.lit(d, Rectangle::new(MARGIN, top + 28.0, width, BAR_HEIGHT));
+    let inner = width - 4.0 * FRAME;
     painter.rect(
         d,
-        Rectangle::new(MARGIN, top + 28.0, width, BAR_HEIGHT),
-        FOCUS,
-    );
-    painter.rect(
-        d,
-        Rectangle::new(MARGIN, top + 28.0, width * fraction, BAR_HEIGHT),
-        BAR,
+        Rectangle::new(
+            MARGIN + 2.0 * FRAME,
+            top + 28.0 + 2.0 * FRAME,
+            inner * fraction,
+            BAR_HEIGHT - 4.0 * FRAME,
+        ),
+        GREEN,
     );
     let percent = format!("{:.0}%", fraction * 100.0);
     painter.text(
