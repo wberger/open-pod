@@ -77,7 +77,7 @@ beside `DATA`:
 ```text
 POD GOLD/
 ├── DATA/                     the original data (needs BINARY/ inside)
-├── Track02.mp3               race music (GOG, Ubisoft); Track02.wav works too
+├── Track02.mp3               race music (GOG, Ubisoft); Track02.wav or .flac work too
 ├── PODX3Dfx.exe              the original, not used
 └── open-pod-x86_64.AppImage  or open-pod, open-pod.exe + *.dll, open-pod.app
 ```
@@ -89,8 +89,14 @@ On macOS, the app is not notarized by Apple. Before the first start, run
 open it until allowed under System Settings → Privacy & Security, then runs it from a temporary
 copy that does not find `DATA` beside it.
 
-If `DATA` is somewhere else, the game asks for the game's folder at the first start and keeps
-the choice. Or pass `--data /path/to/DATA`, or set `OPEN_POD_DATA_DIR`.
+If `DATA` is somewhere else, a setup wizard at the first start asks for the game's folder and
+keeps the choice. Or pass `--data /path/to/DATA`, or set `OPEN_POD_DATA_DIR`.
+
+**From a disc image:** with only a POD disc image (`.cue` and `.bin`), start the game anywhere and
+choose "A disc image" in the wizard, then its `.cue` file. The game copies `DATA` and the music
+(the CD's audio track, as `Track02.flac`) into a folder you choose, beside the program by default.
+No mounting needed. Or start with `--import /path/to/POD.cue`. A disc made into an image with any
+ripping tool works the same.
 
 ### 3. Start
 
@@ -280,9 +286,10 @@ or in the menus:
 
 | Problem | Remedy |
 |---|---|
-| "POD data directory not found" | Choose the game's folder in the dialog, put the program beside `DATA`, or use `--data` / `OPEN_POD_DATA_DIR`. `DATA` must contain `BINARY/`. |
+| "POD data directory not found" | Put the program beside `DATA`, or use `--data` / `OPEN_POD_DATA_DIR`. `DATA` must contain `BINARY/`. Without `--data`, the setup wizard asks instead. |
+| Disc image: "already holds DATA" | The import never overwrites: choose an empty folder. |
 | Linux: the AppImage does not start | Install FUSE 2 (`libfuse2`), or run `./open-pod-x86_64.AppImage --appimage-extract-and-run`, or take the `.tar.gz`. Older than glibc 2.35: not supported. |
-| No race music | `Track02.mp3` or `Track02.wav` must be in the folder holding `DATA`. Without it, the music volume is hidden in the options. |
+| No race music | `Track02.mp3`, `Track02.wav` or `Track02.flac` must be in the folder holding `DATA`. Without it, the music volume is hidden in the options. |
 | Texts in another language than the system's | A GOG copy has only its own language's texts, POD has no English. Others fall back to English. |
 | A style missing in Graphics | Its files (`.BL3`/`.BV3` or `.BL4`/`.BV4`) are incomplete. |
 | Windows: HDR off, or colors too saturated | Exclusive fullscreen bypasses the desktop. Choose borderless. If it persists on NVIDIA, set "Vulkan/OpenGL present method" to "Prefer layered on DXGI Swapchain" in its control panel. |
@@ -307,7 +314,8 @@ or in the menus:
 * CMake, a C compiler, clang/libclang and the X11/Wayland development headers. `raylib-sys`
   builds raylib from source.
 * The FFmpeg 9 development libraries (`libavcodec`, `libavformat`, `libswscale`,
-  `libswresample`, `pkg-config`) for the game's films.
+  `libswresample`, `pkg-config`) for the game's films, its music and a disc image's import
+  (FLAC).
 * The original game's `DATA` folder, which is **not** part of the repository (the GOG and
   Ubisoft releases have it). Put `open-pod` beside it, or point `OPEN_POD_DATA_DIR` or `--data`
   at it.
@@ -376,6 +384,8 @@ crates/open-pod-hud      the in-race HUD, as text draws
 crates/open-pod-frame    what the front end draws, and the split screen's layout
 crates/open-pod-menu     the front end: the original menus as draws
 crates/open-pod-video    the game's films through FFmpeg
+crates/open-pod-music    sound through FFmpeg: the films' and the music's; CD audio to FLAC
+crates/open-pod-disc     CD images without mounting: cue sheet, ISO 9660, CD audio
 crates/open-pod-net      network races: messages, the UDP link, lockstep with rollback
 crates/open-pod-iroh     network races over the internet through iroh
 crates/open-pod-render   raylib adapter: GPU upload, cameras, drawing
