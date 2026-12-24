@@ -320,8 +320,9 @@ pub(crate) fn run(
     import: Option<PathBuf>,
 ) -> Setup {
     let mut wizard = import.map_or_else(Wizard::new, Wizard::importing);
+    // The system's pointer stays: the game hides it only after the wizard. (raylib's
+    // `ShowCursor` would clash with user32's in the Windows link.)
     let mut job: Option<(ImportJob, PathBuf)> = None;
-    rl.show_cursor();
 
     while !rl.window_should_close() {
         pads.poll();
