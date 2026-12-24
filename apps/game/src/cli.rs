@@ -20,8 +20,9 @@ pub(crate) struct Cli {
     )]
     pub(crate) data: Option<PathBuf>,
 
-    /// Imports a POD disc's image (its cue sheet) into a folder the setup wizard asks for.
-    #[arg(long, value_name = "FILE.cue")]
+    /// Imports a POD disc's image (its cue sheet) or GOG's installer (`setup_pod_….exe`) into a
+    /// folder the setup wizard asks for.
+    #[arg(long, value_name = "FILE")]
     pub(crate) import: Option<PathBuf>,
 
     #[arg(

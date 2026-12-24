@@ -4,17 +4,20 @@ Each release's section is its release notes on GitHub.
 
 ## 1.4.0
 
-Plays from a POD disc image: a setup wizard imports the game's data and music, no mounting or
-installed copy needed.
+Plays from a POD disc image or GOG's installer: a setup wizard imports the game's data and music,
+no mounting or installing needed.
 
 ### Setup
 
-* Without the game's data, a setup wizard asks for the game's folder or a disc image, or quits.
+* Without the game's data, a setup wizard asks for the game's folder, a disc image or GOG's
+  installer, or quits.
   It replaces the folder dialog.
 * A disc image (`.cue` with its `.bin` files) is imported into a folder you choose, beside the
   program by default: `DATA`, and the CD's music as `Track02.flac`. Progress is shown; Escape
   cancels. A folder that already holds `DATA` is refused.
-* `--import FILE.cue` opens the wizard at the import.
+* GOG's installer (`setup_pod_….exe`, any language) is unpacked the same way: `DATA` and
+  `Track02.mp3`, without installing.
+* `--import FILE` (`.cue` or `.exe`) opens the wizard at the import.
 * The race music also plays from `Track02.flac`.
 
 ## 1.3.0

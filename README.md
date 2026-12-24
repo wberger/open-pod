@@ -98,6 +98,11 @@ choose "A disc image" in the wizard, then its `.cue` file. The game copies `DATA
 No mounting needed. Or start with `--import /path/to/POD.cue`. A disc made into an image with any
 ripping tool works the same.
 
+**From GOG's installer:** choose "GOG's installer" in the wizard, then `setup_pod_….exe`. The game
+unpacks `DATA` and `Track02.mp3` without installing, the same way. Or start with
+`--import /path/to/setup_pod_….exe`. Each installer holds one language (English, French or
+German).
+
 ### 3. Start
 
 Run the AppImage, `open-pod`, `open-pod.exe` or `open-pod.app`. The first start is
@@ -287,7 +292,7 @@ or in the menus:
 | Problem | Remedy |
 |---|---|
 | "POD data directory not found" | Put the program beside `DATA`, or use `--data` / `OPEN_POD_DATA_DIR`. `DATA` must contain `BINARY/`. Without `--data`, the setup wizard asks instead. |
-| Disc image: "already holds DATA" | The import never overwrites: choose an empty folder. |
+| Import: "already holds DATA" | The import never overwrites: choose an empty folder. |
 | Linux: the AppImage does not start | Install FUSE 2 (`libfuse2`), or run `./open-pod-x86_64.AppImage --appimage-extract-and-run`, or take the `.tar.gz`. Older than glibc 2.35: not supported. |
 | No race music | `Track02.mp3`, `Track02.wav` or `Track02.flac` must be in the folder holding `DATA`. Without it, the music volume is hidden in the options. |
 | Texts in another language than the system's | A GOG copy has only its own language's texts, POD has no English. Others fall back to English. |
@@ -310,7 +315,7 @@ or in the menus:
 
 ### Requirements
 
-* Rust ≥ 1.92 (edition 2024)
+* Rust ≥ 1.93 (edition 2024)
 * CMake, a C compiler, clang/libclang and the X11/Wayland development headers. `raylib-sys`
   builds raylib from source.
 * The FFmpeg 9 development libraries (`libavcodec`, `libavformat`, `libswscale`,
