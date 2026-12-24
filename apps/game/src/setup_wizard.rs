@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The setup wizard: shown when the game's data is not found, it asks where POD is and imports a
-//! disc image if need be. The game's menus need the data, so it draws its own plain screens with
+//! disc image or GOG's installer if need be. The game's menus need the data, so it draws its own plain screens with
 //! raylib's built-in font.
 //!
 //! ```text
-//!  Source ─ folder ───▶ (folder dialog) ─▶ done
-//!    │    ─ disc image ▶ (file dialog) ─▶ Target ─ beside open-pod / another folder ─▶ Import ─▶ done
-//!    └─── quit                               └─ back                     Escape: cancel ┘
+//!  Source ─ folder ─────────────▶ (folder dialog) ─▶ done
+//!    │    ─ disc image, installer ▶ (file dialog) ─▶ Target ─ beside open-pod / another ─▶ Import
+//!    └─── quit                                         └─ back           Escape: cancel ┘    │
+//!                                                                                 done ◀─────┘
 //!  a wrong choice or a failed import: Failed ─ Enter ─▶ the step it came from
 //! ```
 
@@ -17,7 +18,7 @@ use open_pod_menu::Action;
 use raylib::prelude::*;
 use rfd::FileDialog;
 
-use crate::disc_import::{ImportError, ImportEvent, ImportJob, Imported, Progress, Stage};
+use crate::import::{self, ImportError, ImportEvent, ImportJob, Imported, Progress, Stage};
 use crate::pads::Pads;
 
 /// The canvas the screens are laid out on, scaled to the window.
@@ -53,27 +54,71 @@ const FRAME: f32 = 2.0;
 const SOURCE_TITLE: &str = "Where is POD?";
 const SOURCE_NOTE: &str = "open-pod plays with the original game's data.";
 const TARGET_TITLE: &str = "Where should POD's data go?";
-const TARGET_NOTE: &str = "DATA and the music (Track02.flac) are copied there.";
+const TARGET_NOTE: &str = "DATA and the music are copied there.";
 const FAILED_TITLE: &str = "That did not work";
 const CHOOSE_HINT: &str = "Arrows and Enter, or the mouse. Escape goes back.";
 const CANCEL_HINT: &str = "Escape cancels.";
 const BACK_HINT: &str = "Enter: back.";
 const NO_DATA: &str = "holds no POD data. Choose the game's folder, the one with DATA.";
+const NOT_A_SOURCE: &str = "is neither a disc image's cue sheet (.cue) nor GOG's installer (.exe).";
 const DIALOG_FOLDER: &str = "open-pod: choose the POD folder";
-const DIALOG_IMAGE: &str = "open-pod: choose the disc image's cue sheet";
 const DIALOG_TARGET: &str = "open-pod: choose where POD's data goes";
-const CUE_FILTER: &str = "Cue sheet";
-const CUE_EXTENSIONS: [&str; 2] = ["cue", "CUE"];
 
 /// The first step's choices.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Source {
+enum Choice {
     Folder,
-    DiscImage,
+    File(FileKind),
     Quit,
 }
 
-const SOURCES: [Source; 3] = [Source::Folder, Source::DiscImage, Source::Quit];
+const CHOICES: [Choice; 4] = [
+    Choice::Folder,
+    Choice::File(FileKind::DiscImage),
+    Choice::File(FileKind::Installer),
+    Choice::Quit,
+];
+
+/// A file to import, as the file dialog asks for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FileKind {
+    DiscImage,
+    Installer,
+}
+
+impl FileKind {
+    fn of(source: &import::Source) -> Self {
+        match source {
+            import::Source::DiscImage(_) => Self::DiscImage,
+            import::Source::Installer(_) => Self::Installer,
+        }
+    }
+
+    /// The file dialog's title, and its filter's name and extensions.
+    fn dialog(self) -> (&'static str, &'static str, &'static [&'static str]) {
+        match self {
+            Self::DiscImage => (
+                "open-pod: choose the disc image's cue sheet",
+                "Cue sheet",
+                &["cue", "CUE"],
+            ),
+            Self::Installer => (
+                "open-pod: choose GOG's installer, setup_pod_….exe",
+                "GOG's installer",
+                &["exe", "EXE"],
+            ),
+        }
+    }
+
+    /// The first step, with this choice in focus: where Back and Escape lead.
+    fn back(self) -> Step {
+        let focus = CHOICES
+            .iter()
+            .position(|choice| *choice == Choice::File(self))
+            .unwrap_or(0);
+        Step::Source { focus }
+    }
+}
 
 /// The import's destinations.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,14 +136,14 @@ enum Step {
         focus: usize,
     },
     Target {
-        cue: PathBuf,
+        source: import::Source,
         targets: Vec<Target>,
         focus: usize,
     },
     Import {
         name: String,
-        data: Option<Progress>,
-        music: Option<Progress>,
+        /// Each stage's progress, in the stages' order; `None` before it starts.
+        stages: Vec<(Stage, Option<Progress>)>,
     },
     Failed {
         message: String,
@@ -111,9 +156,12 @@ enum Step {
 enum Request {
     Nothing,
     PickFolder,
-    PickDiscImage,
-    PickTarget(PathBuf),
-    Import { cue: PathBuf, folder: PathBuf },
+    PickFile(FileKind),
+    PickTarget(import::Source),
+    Import {
+        source: import::Source,
+        folder: PathBuf,
+    },
     Cancel,
     Quit,
 }
@@ -131,17 +179,21 @@ impl Wizard {
         }
     }
 
-    /// Starts at the destination of the disc image `cue`.
-    fn importing(cue: PathBuf) -> Self {
+    /// Starts at the destination of the file to import: a disc image's cue sheet or GOG's
+    /// installer.
+    fn importing(file: &Path) -> Self {
         let mut wizard = Self::new();
-        wizard.cue_picked(cue);
+        match import::Source::of(file) {
+            Some(source) => wizard.source_picked(source),
+            None => wizard.fail(format!("{} {NOT_A_SOURCE}", file.display())),
+        }
         wizard
     }
 
     /// The step's choices: label and note.
     fn items(&self) -> Vec<(String, String)> {
         match &self.step {
-            Step::Source { .. } => SOURCES.iter().map(|source| source_item(*source)).collect(),
+            Step::Source { .. } => CHOICES.iter().map(|choice| choice_item(*choice)).collect(),
             Step::Target { targets, .. } => targets.iter().map(target_item).collect(),
             Step::Import { .. } | Step::Failed { .. } => Vec::new(),
         }
@@ -164,8 +216,8 @@ impl Wizard {
                 self.choose(chosen)
             }
             (Step::Source { .. }, Action::Escape) => Request::Quit,
-            (Step::Target { .. }, Action::Escape) => {
-                self.step = Step::Source { focus: 1 };
+            (Step::Target { source, .. }, Action::Escape) => {
+                self.step = FileKind::of(source).back();
                 Request::Nothing
             }
             (Step::Import { .. }, Action::Escape) => Request::Cancel,
@@ -188,20 +240,22 @@ impl Wizard {
     fn choose(&mut self, index: usize) -> Request {
         self.hover(index);
         match &self.step {
-            Step::Source { .. } => match SOURCES.get(index) {
-                Some(Source::Folder) => Request::PickFolder,
-                Some(Source::DiscImage) => Request::PickDiscImage,
-                Some(Source::Quit) => Request::Quit,
+            Step::Source { .. } => match CHOICES.get(index) {
+                Some(Choice::Folder) => Request::PickFolder,
+                Some(Choice::File(kind)) => Request::PickFile(*kind),
+                Some(Choice::Quit) => Request::Quit,
                 None => Request::Nothing,
             },
-            Step::Target { cue, targets, .. } => match targets.get(index) {
+            Step::Target {
+                source, targets, ..
+            } => match targets.get(index) {
                 Some(Target::BesideProgram(folder)) => Request::Import {
-                    cue: cue.clone(),
+                    source: source.clone(),
                     folder: folder.clone(),
                 },
-                Some(Target::Other) => Request::PickTarget(cue.clone()),
+                Some(Target::Other) => Request::PickTarget(source.clone()),
                 Some(Target::Back) => {
-                    self.step = Step::Source { focus: 1 };
+                    self.step = FileKind::of(source).back();
                     Request::Nothing
                 }
                 None => Request::Nothing,
@@ -210,15 +264,15 @@ impl Wizard {
         }
     }
 
-    /// The disc image is chosen: next its destination.
-    fn cue_picked(&mut self, cue: PathBuf) {
+    /// The file to import is chosen: next its destination.
+    fn source_picked(&mut self, source: import::Source) {
         let mut targets: Vec<Target> = program_dir()
             .map(Target::BesideProgram)
             .into_iter()
             .collect();
         targets.extend([Target::Other, Target::Back]);
         self.step = Step::Target {
-            cue,
+            source,
             targets,
             focus: 0,
         };
@@ -227,7 +281,7 @@ impl Wizard {
     /// Something went wrong: said, then back to the step before.
     fn fail(&mut self, message: String) {
         let back = match &self.step {
-            Step::Import { .. } | Step::Failed { .. } => Step::Source { focus: 1 },
+            Step::Import { .. } | Step::Failed { .. } => Step::Source { focus: 0 },
             step => step.clone(),
         };
         self.step = Step::Failed {
@@ -236,23 +290,22 @@ impl Wizard {
         };
     }
 
-    /// The import of `cue` has started.
-    fn import_started(&mut self, cue: &Path) {
-        let name = cue
+    /// The import of `source` has started.
+    fn import_started(&mut self, source: &import::Source) {
+        let name = source
+            .path()
             .file_stem()
             .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
-        self.step = Step::Import {
-            name,
-            data: None,
-            music: None,
-        };
+        let stages = source.stages().iter().map(|stage| (*stage, None)).collect();
+        self.step = Step::Import { name, stages };
     }
 
     fn progress(&mut self, progress: Progress) {
-        if let Step::Import { data, music, .. } = &mut self.step {
-            match progress.stage {
-                Stage::Data => *data = Some(progress),
-                Stage::Music => *music = Some(progress),
+        if let Step::Import { stages, .. } = &mut self.step {
+            for (stage, shown) in stages {
+                if *stage == progress.stage {
+                    *shown = Some(progress);
+                }
             }
         }
     }
@@ -262,17 +315,17 @@ impl Wizard {
     fn import_ended(
         &mut self,
         result: Result<Imported, ImportError>,
-        cue: &Path,
+        source: &import::Source,
     ) -> Option<PathBuf> {
         match result {
             Ok(Imported::Done(data)) => return Some(data),
-            Ok(Imported::Cancelled) => self.step = Step::Source { focus: 1 },
+            Ok(Imported::Cancelled) => self.step = FileKind::of(source).back(),
             Err(error @ (ImportError::Occupied(..) | ImportError::Io(_))) => {
-                self.cue_picked(cue.to_path_buf());
+                self.source_picked(source.clone());
                 self.fail(format!("Import failed: {error}"));
             }
             Err(error) => {
-                self.step = Step::Source { focus: 1 };
+                self.step = FileKind::of(source).back();
                 self.fail(format!("Import failed: {error}"));
             }
         }
@@ -280,19 +333,32 @@ impl Wizard {
     }
 }
 
-fn source_item(source: Source) -> (String, String) {
-    let (label, note) = match source {
-        Source::Folder => (
+fn choice_item(choice: Choice) -> (String, String) {
+    let (label, note) = match choice {
+        Choice::Folder => (
             "An installed game folder",
             "The folder with DATA: an installed game, GOG's, or a copied CD.",
         ),
-        Source::DiscImage => (
+        Choice::File(FileKind::DiscImage) => (
             "A disc image (.cue/.bin)",
             "Copies DATA and the music from the image, no mounting needed.",
         ),
-        Source::Quit => ("Quit", "Come back when the game's data is at hand."),
+        Choice::File(FileKind::Installer) => (
+            "GOG's installer (setup_pod_....exe)",
+            "Unpacks DATA and the music, without installing.",
+        ),
+        Choice::Quit => ("Quit", "Come back when the game's data is at hand."),
     };
     (label.to_owned(), note.to_owned())
+}
+
+/// A stage's label above its progress bar.
+fn stage_label(stage: Stage) -> &'static str {
+    match stage {
+        Stage::Data => "Copying DATA",
+        Stage::Music => "Encoding the music (FLAC)",
+        Stage::Unpacking => "Unpacking the installer",
+    }
 }
 
 fn target_item(target: &Target) -> (String, String) {
@@ -316,17 +382,17 @@ pub(crate) enum Setup {
 }
 
 /// Runs the wizard in the window until the data is there or the player quits; `import` starts at
-/// that disc image's destination.
+/// that file's destination.
 pub(crate) fn run(
     rl: &mut RaylibHandle,
     thread: &RaylibThread,
     pads: &mut Pads,
-    import: Option<PathBuf>,
+    import: Option<&Path>,
 ) -> Setup {
     let mut wizard = import.map_or_else(Wizard::new, Wizard::importing);
     // The system's pointer stays: the game hides it only after the wizard. (raylib's
     // `ShowCursor` would clash with user32's in the Windows link.)
-    let mut job: Option<(ImportJob, PathBuf)> = None;
+    let mut job: Option<(ImportJob, import::Source)> = None;
 
     while !rl.window_should_close() {
         pads.poll();
@@ -347,30 +413,40 @@ pub(crate) fn run(
                         }
                     }
                 }
-                Request::PickDiscImage => {
-                    if let Some(cue) = FileDialog::new()
-                        .set_title(DIALOG_IMAGE)
-                        .add_filter(CUE_FILTER, &CUE_EXTENSIONS)
-                        .pick_file()
+                Request::PickFile(kind) => {
+                    let (title, filter, extensions) = kind.dialog();
+                    let picked = FileDialog::new()
+                        .set_title(title)
+                        .add_filter(filter, extensions)
+                        .pick_file();
+                    match picked
+                        .as_deref()
+                        .map(|file| (file, import::Source::of(file)))
                     {
-                        wizard.cue_picked(cue);
+                        Some((_, Some(source))) => wizard.source_picked(source),
+                        Some((file, None)) => {
+                            wizard.fail(format!("{} {NOT_A_SOURCE}", file.display()));
+                        }
+                        None => {}
                     }
                 }
-                Request::PickTarget(cue) => {
+                Request::PickTarget(source) => {
                     if let Some(folder) = FileDialog::new().set_title(DIALOG_TARGET).pick_folder() {
-                        job = start_import(&mut wizard, cue, folder);
+                        job = start_import(&mut wizard, source, folder);
                     }
                 }
-                Request::Import { cue, folder } => job = start_import(&mut wizard, cue, folder),
+                Request::Import { source, folder } => {
+                    job = start_import(&mut wizard, source, folder);
+                }
             }
         }
 
-        if let Some((running, cue)) = &job {
+        if let Some((running, source)) = &job {
             for event in running.events().collect::<Vec<_>>() {
                 match event {
                     ImportEvent::Progress(progress) => wizard.progress(progress),
                     ImportEvent::Finished(result) => {
-                        if let Some(data) = wizard.import_ended(result, cue) {
+                        if let Some(data) = wizard.import_ended(result, source) {
                             return Setup::Data(data);
                         }
                         job = None;
@@ -395,13 +471,13 @@ pub(crate) fn run(
 /// Starts the import, or says why it cannot.
 fn start_import(
     wizard: &mut Wizard,
-    cue: PathBuf,
+    source: import::Source,
     folder: PathBuf,
-) -> Option<(ImportJob, PathBuf)> {
-    match ImportJob::start(cue.clone(), folder) {
+) -> Option<(ImportJob, import::Source)> {
+    match ImportJob::start(source.clone(), folder) {
         Ok(job) => {
-            wizard.import_started(&cue);
-            Some((job, cue))
+            wizard.import_started(&source);
+            Some((job, source))
         }
         Err(error) => {
             wizard.fail(format!("Import failed: {error}"));
@@ -559,7 +635,7 @@ fn draw(d: &mut RaylibDrawHandle<'_>, wizard: &Wizard) {
         Step::Target { focus, .. } => {
             draw_choices(d, &painter, wizard, *focus, TARGET_TITLE, TARGET_NOTE);
         }
-        Step::Import { name, data, music } => {
+        Step::Import { name, stages } => {
             painter.text(
                 d,
                 &format!("Importing {name}"),
@@ -568,18 +644,9 @@ fn draw(d: &mut RaylibDrawHandle<'_>, wizard: &Wizard) {
                 TITLE_SIZE,
                 TITLE,
             );
-            for (index, (label, progress)) in
-                [("Copying DATA", data), ("Encoding the music (FLAC)", music)]
-                    .into_iter()
-                    .enumerate()
-            {
-                draw_bar(
-                    d,
-                    &painter,
-                    BARS_TOP + index as f32 * BAR_SPACING,
-                    label,
-                    *progress,
-                );
+            for (index, (stage, progress)) in stages.iter().enumerate() {
+                let top = BARS_TOP + index as f32 * BAR_SPACING;
+                draw_bar(d, &painter, top, stage_label(*stage), *progress);
             }
             painter.text(d, CANCEL_HINT, MARGIN, FOOTER_TOP, NOTE_SIZE, NOTE);
         }
@@ -673,96 +740,122 @@ mod tests {
     fn choices_wrap_around() {
         let mut wizard = Wizard::new();
         assert_eq!(wizard.act(Action::Up), Request::Nothing);
-        assert_eq!(wizard.step, Step::Source { focus: 2 });
+        assert_eq!(wizard.step, Step::Source { focus: 3 });
         assert_eq!(wizard.act(Action::Down), Request::Nothing);
         assert_eq!(wizard.step, Step::Source { focus: 0 });
     }
 
     #[test]
-    fn sources_lead_to_their_dialogs() {
+    fn choices_lead_to_their_dialogs() {
         let mut wizard = Wizard::new();
         assert_eq!(wizard.act(Action::Activate), Request::PickFolder);
-        assert_eq!(wizard.choose(1), Request::PickDiscImage);
-        assert_eq!(wizard.choose(2), Request::Quit);
+        assert_eq!(wizard.choose(1), Request::PickFile(FileKind::DiscImage));
+        assert_eq!(wizard.choose(2), Request::PickFile(FileKind::Installer));
+        assert_eq!(wizard.choose(3), Request::Quit);
         assert_eq!(Wizard::new().act(Action::Escape), Request::Quit);
     }
 
     #[test]
-    fn disc_image_goes_to_a_chosen_folder() {
-        let cue = PathBuf::from("/images/POD.cue");
-        let mut wizard = Wizard::importing(cue.clone());
-        let Step::Target { targets, .. } = &wizard.step else {
-            panic!("{:?}", wizard.step);
-        };
-        let other = targets.iter().position(|t| *t == Target::Other).unwrap();
-        assert_eq!(targets.last(), Some(&Target::Back));
-        if let Some(Target::BesideProgram(folder)) = targets.first().cloned() {
-            assert_eq!(
-                wizard.choose(0),
-                Request::Import {
-                    cue: cue.clone(),
-                    folder
-                }
-            );
-        }
+    fn file_goes_to_a_chosen_folder() {
+        for (file, kind) in [
+            ("/images/POD.cue", FileKind::DiscImage),
+            ("/gog/setup_pod_2.0.0.19.exe", FileKind::Installer),
+        ] {
+            let source = import::Source::of(Path::new(file)).unwrap();
+            let mut wizard = Wizard::importing(Path::new(file));
+            let Step::Target { targets, .. } = &wizard.step else {
+                panic!("{:?}", wizard.step);
+            };
+            let other = targets.iter().position(|t| *t == Target::Other).unwrap();
+            assert_eq!(targets.last(), Some(&Target::Back));
+            if let Some(Target::BesideProgram(folder)) = targets.first().cloned() {
+                let source = source.clone();
+                assert_eq!(wizard.choose(0), Request::Import { source, folder });
+            }
 
-        assert_eq!(wizard.choose(other), Request::PickTarget(cue));
-        assert_eq!(wizard.act(Action::Escape), Request::Nothing);
-        assert_eq!(wizard.step, Step::Source { focus: 1 });
+            assert_eq!(wizard.choose(other), Request::PickTarget(source));
+            assert_eq!(wizard.act(Action::Escape), Request::Nothing);
+            assert_eq!(wizard.step, kind.back(), "{file}");
+        }
+    }
+
+    #[test]
+    fn other_files_are_refused() {
+        let wizard = Wizard::importing(Path::new("/images/POD.bin"));
+        assert!(
+            matches!(&wizard.step, Step::Failed { message, .. } if message.contains("POD.bin"))
+        );
     }
 
     #[test]
     fn import_shows_progress_and_cancels() {
-        let cue = PathBuf::from("/images/POD Gold.cue");
-        let mut wizard = Wizard::importing(cue.clone());
-        wizard.import_started(&cue);
+        let source = import::Source::DiscImage(PathBuf::from("/images/POD Gold.cue"));
+        let mut wizard = Wizard::new();
+        wizard.import_started(&source);
         wizard.progress(progress(Stage::Data, 4));
         wizard.progress(progress(Stage::Music, 1));
         assert_eq!(
             wizard.step,
             Step::Import {
                 name: "POD Gold".to_owned(),
-                data: Some(progress(Stage::Data, 4)),
-                music: Some(progress(Stage::Music, 1)),
+                stages: vec![
+                    (Stage::Data, Some(progress(Stage::Data, 4))),
+                    (Stage::Music, Some(progress(Stage::Music, 1))),
+                ],
             }
         );
 
         assert_eq!(wizard.act(Action::Escape), Request::Cancel);
-        assert_eq!(wizard.import_ended(Ok(Imported::Cancelled), &cue), None);
-        assert_eq!(wizard.step, Step::Source { focus: 1 });
+        assert_eq!(wizard.import_ended(Ok(Imported::Cancelled), &source), None);
+        assert_eq!(wizard.step, FileKind::DiscImage.back());
+    }
+
+    #[test]
+    fn installer_unpacks_in_one_stage() {
+        let source = import::Source::Installer(PathBuf::from("/gog/setup_pod_2.0.0.19.exe"));
+        let mut wizard = Wizard::new();
+        wizard.import_started(&source);
+        wizard.progress(progress(Stage::Unpacking, 7));
+        assert_eq!(
+            wizard.step,
+            Step::Import {
+                name: "setup_pod_2.0.0.19".to_owned(),
+                stages: vec![(Stage::Unpacking, Some(progress(Stage::Unpacking, 7)))],
+            }
+        );
     }
 
     #[test]
     fn finished_import_gives_the_data() {
-        let cue = PathBuf::from("/images/POD.cue");
-        let mut wizard = Wizard::importing(cue.clone());
-        wizard.import_started(&cue);
+        let source = import::Source::DiscImage(PathBuf::from("/images/POD.cue"));
+        let mut wizard = Wizard::new();
+        wizard.import_started(&source);
         let data = PathBuf::from("/games/POD/DATA");
         assert_eq!(
-            wizard.import_ended(Ok(Imported::Done(data.clone())), &cue),
+            wizard.import_ended(Ok(Imported::Done(data.clone())), &source),
             Some(data)
         );
     }
 
-    /// A folder that cannot take the data leads back to the destinations, a bad image to the start.
+    /// A folder that cannot take the data leads back to the destinations, a bad file to the start.
     #[test]
     fn failures_go_back_to_their_step() {
-        let cue = PathBuf::from("/images/POD.cue");
-        let mut wizard = Wizard::importing(cue.clone());
+        let source = import::Source::Installer(PathBuf::from("/gog/setup_pod_2.0.0.19.exe"));
+        let mut wizard = Wizard::importing(source.path());
         let target = wizard.step.clone();
-        wizard.import_started(&cue);
+        wizard.import_started(&source);
         let occupied = ImportError::Occupied(PathBuf::from("/games"), "DATA");
-        wizard.import_ended(Err(occupied), &cue);
+        wizard.import_ended(Err(occupied), &source);
         assert!(
             matches!(&wizard.step, Step::Failed { message, .. } if message.contains("/games already holds DATA"))
         );
         wizard.act(Action::Activate);
         assert_eq!(wizard.step, target);
 
-        wizard.import_started(&cue);
-        wizard.import_ended(Err(ImportError::NotPodDisc), &cue);
+        wizard.import_started(&source);
+        wizard.import_ended(Err(ImportError::NotPodInstaller), &source);
         wizard.act(Action::Escape);
-        assert_eq!(wizard.step, Step::Source { focus: 1 });
+        assert_eq!(wizard.step, FileKind::Installer.back());
     }
 
     #[test]

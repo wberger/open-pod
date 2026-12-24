@@ -13,7 +13,6 @@ mod countdown;
 mod cross_fade;
 mod demo;
 mod demo_director;
-mod disc_import;
 mod display;
 #[cfg(test)]
 mod fixtures;
@@ -25,6 +24,7 @@ mod grid;
 mod headlights;
 mod hud;
 mod human;
+mod import;
 mod input;
 mod look;
 mod menu_views;
@@ -316,7 +316,7 @@ fn main() -> Result<()> {
     let mut pads = Pads::start();
 
     // Without the data, or asked to import, the setup wizard gets it.
-    let data_dir = match (found, cli.import.clone()) {
+    let data_dir = match (found, cli.import.as_deref()) {
         (Some(path), None) => DataDir::Found(path),
         (_, import) => match setup_wizard::run(&mut rl, &thread, &mut pads, import) {
             Setup::Data(path) => DataDir::Chosen(path),

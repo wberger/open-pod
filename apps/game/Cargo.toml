@@ -16,6 +16,7 @@ clap.workspace = true
 env_logger.workspace = true
 gilrs.workspace = true
 glam.workspace = true
+inno.workspace = true
 log.workspace = true
 open-pod-audio.workspace = true
 open-pod-data.workspace = true
