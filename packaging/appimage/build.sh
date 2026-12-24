@@ -36,9 +36,15 @@ ARCHIVE=$OUT/open-pod-linux-x86_64.tar.gz
 build_ffmpeg "$OUT" "${FFMPEG_STATIC[@]}"
 
 # 2. The game with it. Its own target dir: another FFMPEG_DIR would rebuild the everyday one.
+#    A new FFmpeg: ffmpeg-sys-next compiled again, since its rlib holds the old one.
+if [ "$FFMPEG_REBUILT" = 1 ]; then
+    cargo clean --release -p ffmpeg-sys-next --target-dir "$OUT/cargo" \
+        --manifest-path "$WORKSPACE/Cargo.toml"
+fi
 FFMPEG_DIR=$FFMPEG \
 CARGO_TARGET_DIR=$OUT/cargo \
     cargo build --release -p open-pod --features static-ffmpeg --manifest-path "$WORKSPACE/Cargo.toml"
+ffmpeg_linked "$OUT/cargo/release/open-pod"
 
 # 3. The AppDir.
 rm -rf "$APPDIR"

@@ -1,7 +1,8 @@
 # Sourced by the package builds: FFmpeg built once, LGPL, only the films' and music's codecs.
 #   build_ffmpeg OUT [configure args...]   → OUT/ffmpeg (lib, include, bin), OUT/ffmpeg-$FFMPEG_VERSION.tar.xz
-#     shared; with "${FFMPEG_STATIC[@]}" static
+#     shared; with "${FFMPEG_STATIC[@]}" static. Sets FFMPEG_REBUILT=1 when it built.
 #   ffmpeg_license OUT DEST [HOW LINKED]   → DEST/COPYING.LGPLv2.1, DEST/README
+#   ffmpeg_linked PROGRAM                  fails unless every enabled component is linked in
 
 FFMPEG_VERSION=9.1
 FFMPEG_URL=https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz
@@ -25,6 +26,8 @@ FFMPEG_CONFIGURE=(
 # For linking into the program, which is position independent. Overrides the above.
 FFMPEG_STATIC=(--disable-shared --enable-static --enable-pic)
 
+FFMPEG_REBUILT=0
+
 build_ffmpeg() {
     local out=$1
     shift
@@ -46,6 +49,7 @@ build_ffmpeg() {
         make install
     )
     echo "${FFMPEG_CONFIGURE[*]}" > "$stamp"
+    FFMPEG_REBUILT=1
 }
 
 ffmpeg_license() {
@@ -59,4 +63,23 @@ $linked.
 Source: $FFMPEG_URL (also distributed beside this package)
 Configured: ${FFMPEG_CONFIGURE[*]}
 EOF
+}
+
+# A static FFmpeg goes into ffmpeg-sys-next's rlib when that crate is compiled, so a stale one
+# can survive an FFmpeg rebuild: check the program for each enabled component's symbol
+# (`--enable-decoder=flac` → `ff_flac_decoder`).
+ffmpeg_linked() {
+    local program=$1 symbols missing=()
+    symbols=$(nm "$program")
+    for flag in "${FFMPEG_CONFIGURE[@]}"; do
+        [[ $flag =~ ^--enable-(decoder|encoder|muxer|demuxer|parser)=(.+)$ ]] || continue
+        local kind=${BASH_REMATCH[1]}
+        for name in ${BASH_REMATCH[2]//,/ }; do
+            grep -qw "ff_${name}_${kind}" <<<"$symbols" || missing+=("${name} ${kind}")
+        done
+    done
+    if [ ${#missing[@]} -gt 0 ]; then
+        echo "FFmpeg components missing from $program: ${missing[*]}" >&2
+        return 1
+    fi
 }
