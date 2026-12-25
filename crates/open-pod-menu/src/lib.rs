@@ -74,7 +74,7 @@ pub use graphics_settings::{
     AssetGroups, Assets, CarView, FrameRate, GraphicsSettings, Resolution, Style, VSync,
     WindowMode, resolutions,
 };
-pub use loading::{LOADING_MS, LOADING_SCREEN, LoadingBar, loading_done, loading_frame};
+pub use loading::{LOADING_SCREEN, LoadingBar, loading_frame};
 pub use menu_id::MenuId;
 pub use net_lobby::{LobbyShare, Seats, Stage};
 pub use open_pod_frame::{MenuFrame, Part, Span, Split, SpriteDraw, SpriteMirror, TextDraw, Tint};

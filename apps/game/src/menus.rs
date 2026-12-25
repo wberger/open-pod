@@ -21,7 +21,7 @@ use open_pod_menu::{
     LOADING_SCREEN, LoadingBar, MenuId, MenuInput, MusicPlayer, Outcome, PLAYER_IMAGE_MENU,
     PLAYER_IMAGES, RaceChoice, RaceResults, RaceTrack, RecordCell, RecordRow, RecordsOrigin,
     RecordsRequest, ResultTexts, Settings, SoundSettings, Start, TEST_TRACK, TrackChoice,
-    TrackInfoTexts, TrackRecordsRequest, loading_done, loading_frame,
+    TrackInfoTexts, TrackRecordsRequest, loading_frame,
 };
 use open_pod_physics::{DamageMode, Difficulty, RunKind};
 use open_pod_render::GpuMenu;
@@ -60,10 +60,12 @@ const KILOMETRE: u32 = 1000;
 /// The text waiting for the other machines.
 const WAIT_KEY: &str = "WAITOP";
 
-/// The loading screen, shown since `opened`.
+/// The loading screen, shown since `opened`, with `done` of the race's
+/// [`LOADING_PARTS`](crate::race_loop::LOADING_PARTS) loaded.
 pub(crate) struct Loading {
     opened: Instant,
     waiting: String,
+    done: u32,
 }
 
 /// A championship race's cars: the humans' by file, then the rivals' by place in the
@@ -77,10 +79,10 @@ pub(crate) struct GridCars<'a> {
 /// What the loading screen shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LoadingShown {
-    /// The bar filling.
-    Filling,
-    /// The bar filling, the others still loading.
-    FillingWaiting,
+    /// The bar as far as loaded.
+    Loading,
+    /// The bar full, the others still loading.
+    LoadedWaiting,
     /// The bar empty, the others still picking: the meeting before the load.
     Meeting,
 }
@@ -648,21 +650,25 @@ impl Menus {
         let loading = Loading {
             opened: Instant::now(),
             waiting,
+            done: 0,
         };
-        self.draw_loading(rl, thread, &loading, LoadingShown::Filling);
+        self.draw_loading(rl, thread, &loading, LoadingShown::Loading);
         Ok(loading)
     }
 
-    /// Shows the loading screen until its bar is full.
-    pub(crate) fn fill_loading(
+    /// A part of the race is loaded: the bar a step further.
+    pub(crate) fn step_loading(
         &mut self,
         rl: &mut RaylibHandle,
         thread: &RaylibThread,
-        loading: &Loading,
+        loading: &mut Loading,
     ) {
-        while !rl.window_should_close() && !loading_done(elapsed_ms(loading.opened)) {
-            self.draw_loading(rl, thread, loading, LoadingShown::Filling);
+        // A restart loads no files again: the screen stays away.
+        if loading.done == crate::race_loop::LOADING_PARTS {
+            return;
         }
+        loading.done += 1;
+        self.draw_loading(rl, thread, loading, LoadingShown::Loading);
     }
 
     /// Shows the full loading screen, the waiting text blinking: the others still load.
@@ -672,7 +678,7 @@ impl Menus {
         thread: &RaylibThread,
         loading: &Loading,
     ) {
-        self.draw_loading(rl, thread, loading, LoadingShown::FillingWaiting);
+        self.draw_loading(rl, thread, loading, LoadingShown::LoadedWaiting);
     }
 
     fn draw_loading(
@@ -683,9 +689,16 @@ impl Menus {
         shown: LoadingShown,
     ) {
         let waiting = Some(loading.waiting.as_str());
+        let parts = crate::race_loop::LOADING_PARTS;
         let (bar, waiting) = match shown {
-            LoadingShown::Filling => (LoadingBar::Filling, None),
-            LoadingShown::FillingWaiting => (LoadingBar::Filling, waiting),
+            LoadingShown::Loading => (
+                LoadingBar::Loaded {
+                    done: loading.done,
+                    parts,
+                },
+                None,
+            ),
+            LoadingShown::LoadedWaiting => (LoadingBar::Loaded { done: parts, parts }, waiting),
             LoadingShown::Meeting => (LoadingBar::Empty, waiting),
         };
         let frame = loading_frame(

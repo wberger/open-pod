@@ -292,10 +292,14 @@ pub(crate) fn run_race(
     peripherals: &mut Peripherals<'_>,
     mut menus: Option<&mut Menus>,
 ) -> Result<RaceEnd> {
-    // The loading screen while the race loads, then until its bar is full.
-    let loading = match menus.as_deref_mut() {
+    // The loading screen while the race loads: a step of its bar after each part
+    // (`LOADING_PARTS`), the last in `RaceLoop::start`.
+    let mut loading = match menus.as_deref_mut() {
         Some(menus) => Some(menus.open_loading(rl, thread, data)?),
         None => None,
+    };
+    let mut step = |rl: &mut RaylibHandle, menus: &mut Option<&mut Menus>| {
+        step_loading(rl, thread, menus.as_deref_mut(), loading.as_mut());
     };
     let RaceAssets {
         track_entry,
@@ -308,12 +312,14 @@ pub(crate) fn run_race(
     if setup.finish == CarFinish::Chrome {
         open_pod_mesh::chrome::weld_normals(&mut human_data[PLAYER].models);
     }
+    step(rl, &mut menus);
     let difficulty = setup.difficulty;
     let racers = setup.racers();
     let human_cars: Vec<&str> = racers.iter().map(|racer| racer.car).collect();
     let wanted = setup.opponents.into();
     let (rivals, rival_cars) =
         load_rivals(data, setup.style, &track, difficulty, &human_cars, wanted)?;
+    step(rl, &mut menus);
     let simulated = (simulation_style(setup))
         .map(|style| RaceAssets::load(data, setup, style))
         .transpose()?;
@@ -323,6 +329,7 @@ pub(crate) fn run_race(
             load_rivals(data, style, &assets.track, difficulty, &human_cars, wanted)
         })
         .transpose()?;
+    step(rl, &mut menus);
     let (sim_track, sim_humans, sim_rivals) = match (&simulated, &simulated_rivals) {
         (Some(assets), Some((rivals, _))) => (&assets.track, &assets.human_data, rivals),
         _ => (&track, &human_data, &rivals),
@@ -335,6 +342,7 @@ pub(crate) fn run_race(
         CarFinish::Chrome => Some(data.load_chrome(chrome_variant(&human_data[PLAYER]))?),
         CarFinish::Plain => None,
     };
+    step(rl, &mut menus);
     let cars = Cars {
         humans: &human_refs,
         rivals: &rival_data,
@@ -342,6 +350,7 @@ pub(crate) fn run_race(
         chrome: chrome.as_ref(),
     };
     let mut renderer = RaceRenderer::upload(rl, thread, &track, cars, setup.split, setup.style)?;
+    step(rl, &mut menus);
     let lineup = Lineup {
         track: &track,
         sim_track,
@@ -368,7 +377,24 @@ pub(crate) fn run_race(
         peripherals,
         menus,
     };
-    race_to_the_end(&mut host, &lineup, &mut renderer, loading.as_ref())
+    race_to_the_end(&mut host, &lineup, &mut renderer, loading.as_mut())
+}
+
+/// The parts of a race's loading, each a step of the loading screen's bar: track and cars,
+/// rivals, the simulation's assets, chrome, graphics, HUD, session. A part a race does not need
+/// counts too, as the original steps past a track part it lacks.
+pub(crate) const LOADING_PARTS: u32 = 7;
+
+/// The loading screen's bar a step further, when it is shown.
+fn step_loading(
+    rl: &mut RaylibHandle,
+    thread: &RaylibThread,
+    menus: Option<&mut Menus>,
+    loading: Option<&mut Loading>,
+) {
+    if let (Some(menus), Some(loading)) = (menus, loading) {
+        menus.step_loading(rl, thread, loading);
+    }
 }
 
 /// The race run, and run again on each restart, until it ends: then its records and results
@@ -377,12 +403,12 @@ fn race_to_the_end(
     host: &mut RaceHost<'_, '_>,
     lineup: &Lineup<'_>,
     renderer: &mut RaceRenderer,
-    loading: Option<&Loading>,
+    mut loading: Option<&mut Loading>,
 ) -> Result<RaceEnd> {
     let mut restart_held = false;
     loop {
-        let mut race = RaceLoop::start(host, lineup, loading)?;
-        match race.run(host, renderer, loading, &mut restart_held)? {
+        let mut race = RaceLoop::start(host, lineup, loading.as_deref_mut())?;
+        match race.run(host, renderer, loading.as_deref(), &mut restart_held)? {
             Stop::Restart => {}
             Stop::End(end) => {
                 let speakers = host.peripherals.speakers;
@@ -419,11 +445,11 @@ struct RaceLoop {
 }
 
 impl RaceLoop {
-    /// The race on its grid with its HUD; the loading screen then shown until its bar is full.
+    /// The race on its grid with its HUD, the loading screen's last two steps.
     fn start(
         host: &mut RaceHost<'_, '_>,
         lineup: &Lineup<'_>,
-        loading: Option<&Loading>,
+        mut loading: Option<&mut Loading>,
     ) -> Result<Self> {
         let setup = host.setup;
         let race = hud::HudRace {
@@ -443,16 +469,17 @@ impl RaceLoop {
         if cheats.debug == open_pod_hud::DebugKeys::On {
             hud.enable_debug();
         }
+        let menus = host.menus.as_deref_mut();
+        step_loading(host.rl, host.thread, menus, loading.as_deref_mut());
         let (session, camera_views) = new_session(host, lineup)?;
+        let menus = host.menus.as_deref_mut();
+        step_loading(host.rl, host.thread, menus, loading);
 
         // Read at each race, so the controls screen's changes count from the next one.
         let bindings = input::load_bindings(host.data);
         let net_race = (setup.network.as_ref())
             .map(|net| NetRace::new(net.racers.len(), net.mine.clone(), net.route.clone()));
 
-        if let (Some(loading), Some(menus)) = (loading, host.menus.as_deref_mut()) {
-            menus.fill_loading(host.rl, host.thread, loading);
-        }
         let started = Instant::now();
         Ok(Self {
             session,

@@ -10,8 +10,8 @@
 //! └──────────────────────────────┘
 //! ```
 //!
-//! *Port:* loading takes no time, so the bar follows a clock, a pixel at a time where the original
-//! jumps 12 steps of 38 px.
+//! The bar advances a step after each loaded part, as the original's (12 steps of 38 px); the
+//! port's loading has its own parts, so its steps are the full width shared among them.
 
 use open_pod_formats::image::rgb555;
 use open_pod_hud::{FontId, HudFonts, TextSize};
@@ -22,16 +22,13 @@ use open_pod_frame::{MenuFrame, Span, SpriteDraw, SpriteMirror, TextDraw};
 pub const LOADING_SCREEN: i32 = 62;
 const IMAGE: i32 = 0;
 
-/// The bar: 12 steps of `38` px, one after each loaded part.
+/// The bar when full: the original's 12 steps of `38` px.
 const FULL_WIDTH: u32 = 12 * 38;
 const BAR_LEFT: i32 = 90;
 const BAR_TOP: i32 = 420;
 const BAR_ROWS: i32 = 5;
 /// Written raw to the 16-bit screen; red as RGB555.
 const BAR_COLOR: u16 = 30_720;
-
-/// *Port:* the time the bar takes to fill.
-pub const LOADING_MS: u32 = 750;
 
 /// The waiting text: the menu font at half size, centred on x 320 and on y 110.
 const WAIT_FONT: FontId = FontId(0);
@@ -40,24 +37,25 @@ const WAIT_CENTRE: i32 = 320;
 const WAIT_Y: i32 = 110;
 const BLINK_MS: u32 = 250;
 
-/// The bar's width after `elapsed_ms`.
-fn bar_width(elapsed_ms: u32) -> u32 {
-    (elapsed_ms.saturating_mul(FULL_WIDTH) / LOADING_MS).min(FULL_WIDTH)
+/// The bar's width with `done` of `parts` loaded.
+fn bar_width(done: u32, parts: u32) -> u32 {
+    (FULL_WIDTH * done.min(parts))
+        .checked_div(parts)
+        .unwrap_or(FULL_WIDTH)
 }
 
-/// Whether the bar is full.
-#[must_use]
-pub fn loading_done(elapsed_ms: u32) -> bool {
-    bar_width(elapsed_ms) == FULL_WIDTH
-}
-
-/// The bar: empty while a session's machines meet before loading, else filling.
+/// The bar: empty while a session's machines meet before loading, else as far as loaded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoadingBar {
     /// Nothing loaded yet.
     Empty,
-    /// Filling with the clock, then full.
-    Filling,
+    /// Some of the race's parts loaded.
+    Loaded {
+        /// Parts loaded.
+        done: u32,
+        /// The race's parts.
+        parts: u32,
+    },
 }
 
 /// The loading screen after `elapsed_ms`, with `waiting` blinking over it when given.
@@ -83,7 +81,7 @@ pub fn loading_frame(
 
     let width = match bar {
         LoadingBar::Empty => 0,
-        LoadingBar::Filling => bar_width(elapsed_ms) as i32,
+        LoadingBar::Loaded { done, parts } => bar_width(done, parts) as i32,
     };
     if width > 0 {
         frame.spans = (BAR_TOP..BAR_TOP + BAR_ROWS)
@@ -129,42 +127,38 @@ mod tests {
             .map_or(0, |span| span.right - span.left + 1)
     }
 
+    /// The bar shows the parts loaded, however long they took: a slow machine sees it fill.
     #[test]
-    fn the_bar_fills_its_slot_smoothly() {
+    fn the_bar_follows_the_loaded_parts() {
         let Some(fonts) = fonts() else { return };
-        assert_eq!(
-            loading_frame(0, LoadingBar::Filling, None, &fonts)
-                .spans
-                .len(),
-            0
-        );
+        let late = 10_000;
+        let width = |done| {
+            let bar = LoadingBar::Loaded { done, parts: 7 };
+            drawn_width(&loading_frame(late, bar, None, &fonts))
+        };
+        assert_eq!(width(0), 0);
+        assert_eq!(width(3), 456 * 3 / 7);
+        assert_eq!(width(7), 456);
+        // A part too many fills no further.
+        assert_eq!(width(8), 456);
 
-        let half = loading_frame(LOADING_MS / 2, LoadingBar::Filling, None, &fonts);
-        assert_eq!(drawn_width(&half), 228);
+        let bar = LoadingBar::Loaded { done: 1, parts: 2 };
+        let half = loading_frame(late, bar, None, &fonts);
         assert_eq!(half.spans.len(), BAR_ROWS as usize);
         assert!(half.spans.iter().all(|span| span.left == BAR_LEFT));
         assert_eq!(half.spans[0].color, [247, 0, 0]);
-        // A pixel at a time: no jumps.
-        let widths: Vec<i32> = (0..=LOADING_MS)
-            .map(|ms| drawn_width(&loading_frame(ms, LoadingBar::Filling, None, &fonts)))
-            .collect();
-        assert!(widths.windows(2).all(|w| (0..=1).contains(&(w[1] - w[0]))));
-        assert!(!loading_done(LOADING_MS - 1));
-
-        for elapsed in [LOADING_MS, 10 * LOADING_MS] {
-            assert!(loading_done(elapsed));
-            assert_eq!(
-                drawn_width(&loading_frame(elapsed, LoadingBar::Filling, None, &fonts)),
-                456
-            );
-        }
     }
 
     #[test]
     fn the_waiting_text_blinks_centred() {
         let Some(fonts) = fonts() else { return };
         let text = "WAITING";
-        let shown = loading_frame(0, LoadingBar::Filling, Some(text), &fonts);
+        let shown = loading_frame(
+            0,
+            LoadingBar::Loaded { done: 1, parts: 1 },
+            Some(text),
+            &fonts,
+        );
         let [drawn] = shown.texts.as_slice() else {
             panic!("one text expected");
         };
@@ -177,19 +171,29 @@ mod tests {
         assert_eq!(drawn.y, WAIT_Y);
 
         assert_eq!(
-            loading_frame(BLINK_MS, LoadingBar::Filling, Some(text), &fonts)
-                .texts
-                .len(),
+            loading_frame(
+                BLINK_MS,
+                LoadingBar::Loaded { done: 1, parts: 1 },
+                Some(text),
+                &fonts
+            )
+            .texts
+            .len(),
             0
         );
         assert_eq!(
-            loading_frame(2 * BLINK_MS, LoadingBar::Filling, Some(text), &fonts)
-                .texts
-                .len(),
+            loading_frame(
+                2 * BLINK_MS,
+                LoadingBar::Loaded { done: 1, parts: 1 },
+                Some(text),
+                &fonts
+            )
+            .texts
+            .len(),
             1
         );
         assert_eq!(
-            loading_frame(0, LoadingBar::Filling, None, &fonts)
+            loading_frame(0, LoadingBar::Loaded { done: 1, parts: 1 }, None, &fonts)
                 .texts
                 .len(),
             0
@@ -199,7 +203,7 @@ mod tests {
     #[test]
     fn the_bar_stays_empty_while_the_machines_meet() {
         let Some(fonts) = fonts() else { return };
-        let meeting = loading_frame(10 * LOADING_MS, LoadingBar::Empty, Some("WAITING"), &fonts);
+        let meeting = loading_frame(10_000, LoadingBar::Empty, Some("WAITING"), &fonts);
         assert_eq!(meeting.spans.len(), 0);
         assert_eq!(meeting.texts.len(), 1);
     }
