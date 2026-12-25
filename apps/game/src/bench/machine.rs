@@ -115,7 +115,25 @@ fn printed(program: &str, arguments: &[&str]) -> Option<String> {
 
 #[cfg(windows)]
 fn os() -> Option<String> {
-    printed("cmd", &["/c", "ver"])
+    printed("cmd", &["/c", "ver"]).map(|ver| windows_name(&ver))
+}
+
+/// Windows by its name: `ver` says "Version 10.0.26200.9974" for Windows 11 too, whose builds
+/// start at 22000. Another line stays as it is.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_name(ver: &str) -> String {
+    const VERSION: &str = "Version 10.0.";
+    const FIRST_ELEVEN: u32 = 22_000;
+
+    let Some((_, rest)) = ver.split_once(VERSION) else {
+        return ver.to_owned();
+    };
+    let build = rest.trim_end_matches(']');
+    let Some(number) = build.split('.').next().and_then(|n| n.parse::<u32>().ok()) else {
+        return ver.to_owned();
+    };
+    let name = if number >= FIRST_ELEVEN { 11 } else { 10 };
+    format!("Windows {name}, build {build}")
 }
 
 #[cfg(windows)]
@@ -166,6 +184,16 @@ fn power() -> Option<String> {
 #[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;
+
+    /// Windows 11 still says 10.0 (`ver`); its builds start at 22000.
+    #[test]
+    fn windows_is_named_by_its_build() {
+        let eleven = "Microsoft Windows [Version 10.0.26200.9974]";
+        assert_eq!(windows_name(eleven), "Windows 11, build 26200.9974");
+        let ten = "Microsoft Windows [Version 10.0.19045.5737]";
+        assert_eq!(windows_name(ten), "Windows 10, build 19045.5737");
+        assert_eq!(windows_name("something else"), "something else");
+    }
 
     #[test]
     fn values_are_read_by_name() {
