@@ -23,6 +23,7 @@ mod sky;
 mod sprite;
 mod submesh;
 mod track;
+mod uniforms;
 mod viewport;
 
 pub use camera::OrbitCamera;

@@ -12,6 +12,7 @@ use crate::frustum::Culling;
 use crate::lit::{CarLight, LitLocations, SpecularView};
 use crate::submesh::SubMeshes;
 use crate::track::{LIT_VS, TRACK_FS, TRACK_VS, filtering};
+use crate::uniforms::UniformCache;
 use crate::{RenderError, convert};
 
 /// How a model is drawn.
@@ -581,6 +582,8 @@ pub struct GpuScene {
     lit: Option<LitLocations>,
     /// Where the faces' shader takes the emissive colour.
     emissive: i32,
+    /// The faces' shader's uniforms last set.
+    uniforms: UniformCache,
     // raylib does not free material textures or shaders together with a model, so these
     // only have to outlive the draw calls; declaring them last drops them last anyway.
     atlas: GpuTexture,
@@ -653,6 +656,7 @@ impl GpuScene {
             models,
             lit,
             emissive,
+            uniforms: UniformCache::default(),
             atlas,
             shaders: [faces, shadows],
         })
@@ -777,35 +781,29 @@ impl GpuScene {
     /// The wheels' transforms within the body, in the order of [`CarPart::WHEELS`], for the next
     /// draws; only with [`PartLight::Shader`].
     pub fn set_wheels(&mut self, wheels: &[Mat4; WHEELS]) {
-        let [faces, _] = &mut self.shaders;
         if let Some(lit) = &self.lit {
-            lit.set_wheels(faces, wheels);
+            lit.set_wheels(&mut self.uniforms.bind(&self.shaders[0]), wheels);
         }
     }
 
     /// The colour the faces add, 0 to 1 per channel: a 3dfx car flashing in a repair zone
     /// (`open_pod_mesh::light::repair_emissive`).
     pub fn set_emissive(&mut self, emissive: [f32; 3]) {
-        let [faces, _] = &mut self.shaders;
-        faces.set_shader_value(
-            self.emissive,
-            Vector3::new(emissive[0], emissive[1], emissive[2]),
-        );
+        let emissive = Vector3::new(emissive[0], emissive[1], emissive[2]);
+        (self.uniforms.bind(&self.shaders[0])).set(self.emissive, emissive);
     }
 
     /// The car's light for its next draws; only with [`PartLight::Shader`].
     pub fn set_light(&mut self, light: &CarLight<'_>) {
-        let [faces, _] = &mut self.shaders;
         if let Some(lit) = &self.lit {
-            lit.set_car(faces, light);
+            lit.set_car(&mut self.uniforms.bind(&self.shaders[0]), light);
         }
     }
 
     /// How the car takes the view for its next draws; only with [`PartLight::Shader`].
     pub fn set_view(&mut self, view: SpecularView) {
-        let [faces, _] = &mut self.shaders;
         if let Some(lit) = &self.lit {
-            lit.set_view(faces, view);
+            lit.set_view(&mut self.uniforms.bind(&self.shaders[0]), view);
         }
     }
 

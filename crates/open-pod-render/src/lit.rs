@@ -10,6 +10,7 @@ use open_pod_mesh::{CarLighting, Headlight, LightMode};
 use raylib::prelude::*;
 
 use crate::convert::{matrix, vec3};
+use crate::uniforms::Uniforms;
 
 /// Light sources the shader takes at once: the most that reach a sector of a shipped track.
 const MAX_SOURCES: usize = 16;
@@ -90,51 +91,41 @@ impl LitLocations {
     }
 
     /// The ambient light index and the direction the light travels.
-    pub(crate) fn set_light(&self, shader: &mut Shader, ambient: i32, direction: Vec3) {
-        shader.set_shader_value(self.ambient, ambient);
-        shader.set_shader_value(self.light_direction, vec3(direction));
+    pub(crate) fn set_light(&self, uniforms: &mut Uniforms<'_>, ambient: i32, direction: Vec3) {
+        uniforms.set(self.ambient, ambient);
+        uniforms.set(self.light_direction, vec3(direction));
     }
 
-    pub(crate) fn set_view(&self, shader: &mut Shader, view: SpecularView) {
+    pub(crate) fn set_view(&self, uniforms: &mut Uniforms<'_>, view: SpecularView) {
         match view {
-            SpecularView::Off => shader.set_shader_value(self.view_lit, 0i32),
+            SpecularView::Off => uniforms.set(self.view_lit, 0i32),
             SpecularView::Along(forward) => {
-                shader.set_shader_value(self.view_lit, 1i32);
-                shader.set_shader_value(self.view_forward, vec3(forward));
+                uniforms.set(self.view_lit, 1i32);
+                uniforms.set(self.view_forward, vec3(forward));
             }
         }
     }
 
-    pub(crate) fn set_car(&self, shader: &mut Shader, car: &CarLight<'_>) {
+    pub(crate) fn set_car(&self, uniforms: &mut Uniforms<'_>, car: &CarLight<'_>) {
         let lighting = car.lighting;
-        self.set_light(shader, lighting.ambient(), lighting.direction());
+        self.set_light(uniforms, lighting.ambient(), lighting.direction());
         let tunnel = i32::from(car.mode == LightMode::Tunnel);
-        shader.set_shader_value(self.light_mode, tunnel);
-        shader.set_shader_value(self.tunnel_level, lighting.tunnel_level());
-        self.set_sources(shader, car.sources);
-        self.set_lamps(shader, car.lamps);
-        shader.set_shader_value(self.tinted, i32::from(car.tint.is_some()));
+        uniforms.set(self.light_mode, tunnel);
+        uniforms.set(self.tunnel_level, lighting.tunnel_level());
+        self.set_sources(uniforms, car.sources);
+        self.set_lamps(uniforms, car.lamps);
+        uniforms.set(self.tinted, i32::from(car.tint.is_some()));
         if let Some(factors) = car.tint {
-            shader.set_shader_value_v(self.tint_factors, &[factors.map(|f| f as i32)]);
+            uniforms.set_v(self.tint_factors, &[factors.map(|f| f as i32)]);
         }
     }
 
     /// The wheels' transforms within the body.
-    pub(crate) fn set_wheels(&self, shader: &mut Shader, wheels: &[Mat4; WHEELS]) {
-        let matrices = wheels.map(matrix);
-        // SAFETY: the shader is loaded, and `matrices` holds as many as are read.
-        #[allow(unsafe_code)]
-        unsafe {
-            raylib::ffi::rlEnableShader(shader.id);
-            raylib::ffi::rlSetUniformMatrices(
-                self.wheel_matrices,
-                matrices.as_ptr().cast(),
-                WHEELS as i32,
-            );
-        }
+    pub(crate) fn set_wheels(&self, uniforms: &mut Uniforms<'_>, wheels: &[Mat4; WHEELS]) {
+        uniforms.set_matrices(self.wheel_matrices, &wheels.map(matrix));
     }
 
-    fn set_sources(&self, shader: &mut Shader, sources: &[LightSource]) {
+    fn set_sources(&self, uniforms: &mut Uniforms<'_>, sources: &[LightSource]) {
         let sources: Vec<&LightSource> = (sources.iter())
             .filter(|source| shape_code(source.kind()).is_some())
             .collect();
@@ -145,38 +136,38 @@ impl LitLocations {
             );
         }
         let sources = &sources[..sources.len().min(MAX_SOURCES)];
-        shader.set_shader_value(self.source_count, sources.len() as i32);
+        uniforms.set(self.source_count, sources.len() as i32);
         if sources.is_empty() {
             return;
         }
         let kinds: Vec<[i32; 2]> = (sources.iter())
             .map(|s| [shape_code(s.kind()).unwrap_or(0), fade_code(s.diffusion())])
             .collect();
-        shader.set_shader_value_v(self.source_kind, &kinds);
+        uniforms.set_v(self.source_kind, &kinds);
         let all = |of: &dyn Fn(&LightSource) -> Vec3| -> Vec<Vector3> {
             sources.iter().map(|&source| vec3(of(source))).collect()
         };
-        shader.set_shader_value_v(self.source_position, &all(&LightSource::position));
+        uniforms.set_v(self.source_position, &all(&LightSource::position));
         for (axis, &location) in self.source_axes.iter().enumerate() {
-            shader.set_shader_value_v(location, &all(&|source| source.axes()[axis]));
+            uniforms.set_v(location, &all(&|source| source.axes()[axis]));
         }
         let size = |s: &LightSource| Vec3::new(s.radius(), s.intensity(), s.tan2());
-        shader.set_shader_value_v(self.source_size, &all(&size));
+        uniforms.set_v(self.source_size, &all(&size));
     }
 
-    fn set_lamps(&self, shader: &mut Shader, lamps: &[Headlight]) {
+    fn set_lamps(&self, uniforms: &mut Uniforms<'_>, lamps: &[Headlight]) {
         let lamps = &lamps[..lamps.len().min(MAX_LAMPS)];
-        shader.set_shader_value(self.lamp_count, lamps.len() as i32);
+        uniforms.set(self.lamp_count, lamps.len() as i32);
         if lamps.is_empty() {
             return;
         }
         let all = |of: fn(&Headlight) -> Vec3| -> Vec<Vector3> {
             lamps.iter().map(|lamp| vec3(of(lamp))).collect()
         };
-        shader.set_shader_value_v(self.lamp_position, &all(|lamp| lamp.position));
-        shader.set_shader_value_v(self.lamp_axis, &all(|lamp| lamp.axis));
+        uniforms.set_v(self.lamp_position, &all(|lamp| lamp.position));
+        uniforms.set_v(self.lamp_axis, &all(|lamp| lamp.axis));
         let shape = all(|lamp| Vec3::new(lamp.radius, lamp.tan2, lamp.intensity));
-        shader.set_shader_value_v(self.lamp_shape, &shape);
+        uniforms.set_v(self.lamp_shape, &shape);
     }
 }
 

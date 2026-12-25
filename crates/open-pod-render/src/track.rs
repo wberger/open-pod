@@ -11,6 +11,7 @@ use crate::convert::vec3;
 use crate::frustum::{BoundingSphere, Culling};
 use crate::gpu::{Switch, set_depth_writes};
 use crate::lit::{LitLocations, SpecularView};
+use crate::uniforms::UniformCache;
 use crate::{FillMode, Filtering, GpuModel, GpuTexture, RenderError};
 
 /// Headlights at once: every racer's.
@@ -484,6 +485,8 @@ struct ObjectShader {
     locations: Locations,
     lamps: LampLocations,
     lit: LitLocations,
+    /// The light's uniforms last set.
+    uniforms: UniformCache,
 }
 
 impl ObjectShader {
@@ -493,15 +496,18 @@ impl ObjectShader {
         scene: &TrackScene,
         profile: RenderProfile,
     ) -> Self {
-        let (mut shader, locations) =
+        let (shader, locations) =
             load_track_shader(rl, thread, LIT_VS, scene.draw_distance, profile);
         let lit = LitLocations::of(&shader);
         let light = scene.object_light;
-        lit.set_light(&mut shader, light.ambient(), light.direction());
-        lit.set_view(&mut shader, SpecularView::Off);
+        let mut cache = UniformCache::default();
+        let mut uniforms = cache.bind(&shader);
+        lit.set_light(&mut uniforms, light.ambient(), light.direction());
+        lit.set_view(&mut uniforms, SpecularView::Off);
         Self {
             lamps: LampLocations::of(&shader),
             lit,
+            uniforms: cache,
             shader,
             locations,
         }
@@ -755,7 +761,8 @@ impl GpuTrack {
     /// draw for the camera's direction.
     pub fn set_object_view(&mut self, view: SpecularView) {
         let objects = &mut self.objects_lit;
-        objects.lit.set_view(&mut objects.shader, view);
+        let mut uniforms = objects.uniforms.bind(&objects.shader);
+        objects.lit.set_view(&mut uniforms, view);
     }
 
     /// Switches the game's view: race fog and the far plane.
