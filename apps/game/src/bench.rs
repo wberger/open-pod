@@ -2,7 +2,8 @@
 //! *Port:* `--bench FILE`: repeatable benchmarks of a race, a race with rollbacks (`net.rs`) and
 //! the menus (`menu.rs`). Every frame stands for the same time, so every run draws the same
 //! frames; each section's time per frame is kept after a warm-up and written to `FILE` with the
-//! machine's description. `suite.rs` runs them all.
+//! machine's description, and every frame's to `FILE`'s `.frames.csv` beside it, to find where a
+//! frame is slow (in a race, frame n runs tick n). `suite.rs` runs them all.
 //!
 //! ```text
 //!  race ─ Input ─ Physics (Humans, Rivals) ─ AfterTicks ─ Animate ─ Shots ─ Lighting ─ Views ─ Hud ─┐
@@ -19,7 +20,7 @@ pub(crate) mod suite;
 
 use std::cell::RefCell;
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -117,12 +118,12 @@ struct Recorder {
     frame_micros: u64,
     /// This frame's time per section; `None` where it has not run.
     frame: [Option<Duration>; SECTIONS.len()],
-    /// Every frame's, after the warm-up, in microseconds.
+    /// Every frame's, the warm-up's too, in microseconds.
     frames: Vec<[Option<f64>; SECTIONS.len()]>,
     seen: usize,
-    /// The GPU's times, if the driver tells them, after the warm-up, in microseconds.
+    /// The GPU's times, if the driver tells them, by frame, in microseconds.
     timer: Option<GpuTimer>,
-    gpu: Vec<f64>,
+    gpu: Vec<(usize, f64)>,
     /// What else the report tells, as `name: value`.
     notes: Vec<(&'static str, String)>,
 }
@@ -132,9 +133,7 @@ impl Recorder {
     fn collect(&mut self, wait: gl::Wait) {
         let Some(timer) = &mut self.timer else { return };
         for (frame, time) in timer.take(wait) {
-            if frame >= WARM_UP_FRAMES {
-                self.gpu.push(micros(time));
-            }
+            self.gpu.push((frame, micros(time)));
         }
     }
 }
@@ -232,9 +231,7 @@ pub(crate) fn frame_end() {
         recorder.collect(gl::Wait::No);
         recorder.seen += 1;
         let frame = std::mem::replace(&mut recorder.frame, [None; SECTIONS.len()]);
-        if recorder.seen > WARM_UP_FRAMES {
-            recorder.frames.push(frame.map(|time| time.map(micros)));
-        }
+        recorder.frames.push(frame.map(|time| time.map(micros)));
     });
 }
 
@@ -247,14 +244,56 @@ pub(crate) fn finish(path: &Path, screen: Screen) -> Result<()> {
 
     let mut notes = machine::describe(screen);
     notes.append(&mut recorder.notes);
-    notes.push((
-        "frames",
-        format!("{} after {WARM_UP_FRAMES}", recorder.frames.len()),
-    ));
-    let report = report(&recorder.frames, &recorder.gpu, &notes);
+    let warm = recorder.frames.get(WARM_UP_FRAMES..).unwrap_or_default();
+    notes.push(("frames", format!("{} after {WARM_UP_FRAMES}", warm.len())));
+    let gpu: Vec<f64> = (recorder.gpu.iter())
+        .filter(|&&(frame, _)| frame >= WARM_UP_FRAMES)
+        .map(|&(_, time)| time)
+        .collect();
+    let report = report(warm, &gpu, &notes);
     std::fs::write(path, &report).with_context(|| format!("writing {}", path.display()))?;
+
+    let frames_path = frames_path(path);
+    let table = frame_table(&recorder.frames, &recorder.gpu);
+    std::fs::write(&frames_path, table)
+        .with_context(|| format!("writing {}", frames_path.display()))?;
     log::info!("benchmark written to {}", path.display());
     Ok(())
+}
+
+/// Where a report's frames go: `race.csv` gives `race.frames.csv`.
+pub(crate) fn frames_path(report: &Path) -> PathBuf {
+    report.with_extension(FRAMES_EXTENSION)
+}
+
+const FRAMES_EXTENSION: &str = "frames.csv";
+
+/// Every frame's sections that ran in any, and the GPU's time, in microseconds: a CSV line per
+/// frame, its number first. A section that did not run in a frame is 0; an unknown GPU time empty.
+fn frame_table(frames: &[[Option<f64>; SECTIONS.len()]], gpu: &[(usize, f64)]) -> String {
+    let ran: Vec<usize> = (0..SECTIONS.len())
+        .filter(|&k| frames.iter().any(|frame| frame[k].is_some()))
+        .collect();
+    let gpu: std::collections::HashMap<usize, f64> = gpu.iter().copied().collect();
+
+    let mut out = String::from("frame");
+    for &k in &ran {
+        let _ = write!(out, ",{:?}", SECTIONS[k]);
+    }
+    out += ",Gpu\n";
+    for (n, frame) in frames.iter().enumerate() {
+        let _ = write!(out, "{n}");
+        for &k in &ran {
+            let _ = write!(out, ",{:.1}", frame[k].unwrap_or_default());
+        }
+        match gpu.get(&n) {
+            Some(time) => {
+                let _ = writeln!(out, ",{time:.1}");
+            }
+            None => out += ",\n",
+        }
+    }
+    out
 }
 
 fn micros(time: Duration) -> f64 {
@@ -317,6 +356,23 @@ fn percentile(times: &[f64], q: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A line per frame: the sections that ran in any frame, 0 where not in this one, and the
+    /// GPU's time where known.
+    #[test]
+    fn frames_are_listed_one_by_one() {
+        let mut first = [None; SECTIONS.len()];
+        first[Section::Views as usize] = Some(1.5);
+        first[Section::Frame as usize] = Some(4.0);
+        let mut second = [None; SECTIONS.len()];
+        second[Section::Frame as usize] = Some(5.0);
+        let table = frame_table(&[first, second], &[(1, 3.5)]);
+        assert_eq!(table, "frame,Views,Frame,Gpu\n0,1.5,4.0,\n1,0.0,5.0,3.5\n");
+        assert_eq!(
+            frames_path(Path::new("/r/race.csv")),
+            Path::new("/r/race.frames.csv")
+        );
+    }
 
     #[test]
     fn percentiles_take_the_nearest_rank() {

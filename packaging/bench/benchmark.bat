@@ -1,5 +1,5 @@
 @echo off
-rem Runs every benchmark of open-pod into benchmark-results\ beside this file; result.txt there is
+rem Runs every benchmark of open-pod into benchmark-results\ beside this file; that folder is
 rem the one to send. Needs the game's DATA folder beside this file, or: benchmark.bat C:\path\DATA
 setlocal
 set DATA=

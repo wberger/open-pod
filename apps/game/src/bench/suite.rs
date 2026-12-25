@@ -4,11 +4,12 @@
 //!
 //! ```text
 //!  round 1..3 ─ each case ─▶ open-pod --bench … ─▶ its report ─┐
-//!                            └ its log ─▶ DIR/log.txt          ├─▶ DIR/result.txt
+//!                            ├ its log ─▶ DIR/log.txt          ├─▶ DIR/result.txt
+//!                            └ round 1: its frames ─▶ DIR/frames/<case>.csv
 //!  the medians of the rounds ──────────────────────────────────┘
 //! ```
 //!
-//! `result.txt` is the one file to send: no user or folder names.
+//! `result.txt` and `frames/` are the files to send: no user or folder names.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -24,6 +25,11 @@ use anyhow::{Context, Result, bail};
 const ROUNDS: usize = 3;
 /// A race's length: 25 s.
 const TICKS: &str = "1500";
+/// BELTANE's first lap and the next one's bridge and jump, at the autopilot's pace (lap 2 starts
+/// near tick 8000): 2 min 50 s.
+const LAP_TICKS: &str = "10200";
+/// Where each case's frames go in the results.
+const FRAMES_DIR: &str = "frames";
 /// Between runs: the GPU idles and the machine writes its files.
 const PAUSE: Duration = Duration::from_secs(2);
 /// A run taking longer hangs.
@@ -54,19 +60,38 @@ impl Window {
     }
 }
 
-/// A benchmark: its name, window and arguments.
+/// How often a case runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rounds {
+    All,
+    /// Round 1 only: a long case, for its frames.
+    First,
+}
+
+/// A benchmark: its name, window, arguments and rounds.
 struct Case {
     name: &'static str,
     window: Window,
     arguments: Vec<&'static str>,
+    rounds: Rounds,
 }
 
 fn race(name: &'static str, window: Window, track: &'static str, players: &'static str) -> Case {
+    race_of(name, window, (track, players), TICKS)
+}
+
+/// A race of `ticks` on `track` with `players`.
+fn race_of(
+    name: &'static str,
+    window: Window,
+    (track, players): (&'static str, &'static str),
+    ticks: &'static str,
+) -> Case {
     let arguments = vec![
         "--race",
         "--autopilot",
         "--drive-ticks",
-        TICKS,
+        ticks,
         "--track",
         track,
         "--players",
@@ -76,7 +101,15 @@ fn race(name: &'static str, window: Window, track: &'static str, players: &'stat
         name,
         window,
         arguments,
+        rounds: Rounds::All,
     }
+}
+
+/// A lap of BELTANE and more, once: where frames are slow, the first time and again.
+fn lap() -> Case {
+    let mut case = race_of("beltane-lap", Window::Fixed, ("BELTANE", "1"), LAP_TICKS);
+    case.rounds = Rounds::First;
+    case
 }
 
 fn net(name: &'static str, scene: &'static str) -> Case {
@@ -90,6 +123,7 @@ fn menu(name: &'static str, window: Window, scene: &'static str) -> Case {
         name,
         window,
         arguments: vec!["--bench-menu", scene],
+        rounds: Rounds::All,
     }
 }
 
@@ -120,6 +154,7 @@ fn cases() -> Vec<Case> {
         race("veitland-1-full", Monitor, "VEITLAND", "1"),
         menu("main-border-full", Monitor, "main-border"),
         menu("graphics-full", Monitor, "graphics"),
+        lap(),
     ]
 }
 
@@ -152,8 +187,13 @@ pub(crate) fn run(data: &Path, results: &Path) -> Result<()> {
     say("Plug a laptop in, close other programs, and leave the machine alone until it is done.");
     let cases = cases();
     let mut reports: Vec<Vec<String>> = cases.iter().map(|_| Vec::new()).collect();
+    let frames = results.join(FRAMES_DIR);
+    fs::create_dir_all(&frames).with_context(|| format!("creating {}", frames.display()))?;
     for round in 1..=ROUNDS {
         for (k, case) in cases.iter().enumerate() {
+            if case.rounds == Rounds::First && round > 1 {
+                continue;
+            }
             let (at, of) = (k + 1, cases.len());
             say(&format!("round {round}/{ROUNDS}, {at}/{of}: {}", case.name));
             writeln!(result, "\n## {} round {round}", case.name)?;
@@ -161,6 +201,10 @@ pub(crate) fn run(data: &Path, results: &Path) -> Result<()> {
                 Ok(report) => {
                     result.write_all(report.as_bytes())?;
                     reports[k].push(report);
+                    if round == 1 {
+                        let table = frames.join(format!("{}.csv", case.name));
+                        fs::copy(super::frames_path(&folders.report), table)?;
+                    }
                 }
                 Err(error) => {
                     say(&format!("  failed: {error:#}"));
@@ -173,12 +217,17 @@ pub(crate) fn run(data: &Path, results: &Path) -> Result<()> {
     // Gone already if the last run failed early.
     let _ = fs::remove_dir_all(&folders.saves);
     let _ = fs::remove_file(&folders.report);
+    let _ = fs::remove_file(super::frames_path(&folders.report));
 
     for (case, reports) in cases.iter().zip(&reports) {
         writeln!(result, "\n## {} median", case.name)?;
         result.write_all(medians(reports).as_bytes())?;
     }
-    say(&format!("done; the file to send: {}", path.display()));
+    say(&format!(
+        "done; send {} and the folder {}",
+        path.display(),
+        frames.display()
+    ));
     Ok(())
 }
 
