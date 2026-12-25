@@ -322,6 +322,17 @@ fn open_window(antialiasing: Antialiasing) -> (RaylibHandle, RaylibThread) {
     (rl, thread)
 }
 
+/// The game's data, saving into `saves` if there is a save folder.
+fn game_data(root: PathBuf, saves: Option<PathBuf>) -> GameData<DirSource> {
+    let data = GameData::new(DirSource::new(root));
+    let Some(saves) = saves else {
+        log::warn!("no save folder: pass --save-dir or set {SAVE_DIR_ENV}; nothing is saved");
+        return data;
+    };
+    log::info!("saving to {}", saves.display());
+    data.with_saves(DirSource::new(saves))
+}
+
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let cli = Cli::parse();
@@ -361,16 +372,7 @@ fn main() -> Result<()> {
     if let Some(results) = &cli.bench_suite {
         return bench::suite::run(&root, results);
     }
-    let mut data = GameData::new(DirSource::new(root));
-    match saves {
-        Some(saves) => {
-            log::info!("saving to {}", saves.display());
-            data = data.with_saves(DirSource::new(saves));
-        }
-        None => {
-            log::warn!("no save folder: pass --save-dir or set {SAVE_DIR_ENV}; nothing is saved");
-        }
-    }
+    let data = game_data(root, saves);
 
     let music = match cli.music {
         Playback::On => data.music_path(),
