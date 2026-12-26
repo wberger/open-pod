@@ -10,16 +10,20 @@
 //! ```
 //!
 //! `--frame-log FILE`: each race frame a CSV row, appended; `frame` restarts at 0 with each race.
+//! `gpu_us` is the GPU's time for the frame's drawing, empty where the driver does not tell.
 //!
 //! ```text
-//! frame,frame_us,ticks,alpha,update_us,draw_us,present_us
-//! 812,16683,1,0.47,1210,3020,12453
+//! frame,frame_us,ticks,alpha,update_us,draw_us,present_us,gpu_us
+//! 812,16683,1,0.47,1210,3020,12453,9310
 //! ```
 
+use std::collections::VecDeque;
 use std::fs::OpenOptions;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
+
+use crate::gpu_timer::{GpuTimer, QUERIES, Wait};
 
 const WINDOW: Duration = Duration::from_secs(1);
 const PHASES: usize = 3;
@@ -104,10 +108,27 @@ struct FrameLog {
     out: Box<dyn Write>,
     frame: u64,
     step: RaceStep,
+    timer: Option<GpuTimer>,
+    /// The rows waiting for their GPU time, which comes some frames later; oldest first.
+    pending: VecDeque<PendingRow>,
+}
+
+/// Whether GPU times are coming.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GpuTimes {
+    Coming,
+    None,
+}
+
+/// A row, without its GPU time until that is there.
+struct PendingRow {
+    frame: u64,
+    line: String,
+    gpu: Option<Duration>,
 }
 
 impl FrameLog {
-    const HEADER: &str = "frame,frame_us,ticks,alpha,update_us,draw_us,present_us";
+    const HEADER: &str = "frame,frame_us,ticks,alpha,update_us,draw_us,present_us,gpu_us";
 
     /// The log appended to `path`, its header first when new; `None`, logged, when it cannot be
     /// opened.
@@ -121,6 +142,10 @@ impl FrameLog {
         if empty {
             log.write_line(Self::HEADER);
         }
+        log.timer = GpuTimer::new();
+        if log.timer.is_none() {
+            log::warn!("frame log: the driver does not time the GPU");
+        }
         Some(log)
     }
 
@@ -129,6 +154,56 @@ impl FrameLog {
             out,
             frame: 0,
             step: RaceStep::default(),
+            timer: None,
+            pending: VecDeque::new(),
+        }
+    }
+
+    /// The GPU timed from the frame's first draw call.
+    fn gpu_begin(&mut self) {
+        if let Some(timer) = &mut self.timer {
+            timer.begin(self.frame);
+        }
+    }
+
+    /// The frame's drawing handed over.
+    fn gpu_end(&mut self) {
+        if let Some(timer) = &mut self.timer {
+            timer.end();
+        }
+    }
+
+    /// The GPU times there by now on their rows; the rows written that have one, or will not.
+    fn settle(&mut self, wait: Wait) {
+        let (times, coming) = match &mut self.timer {
+            Some(timer) => (timer.take(wait), GpuTimes::Coming),
+            None => (Vec::new(), GpuTimes::None),
+        };
+        self.fill(&times);
+        self.flush(coming, wait);
+    }
+
+    /// The rows written whose GPU time is there, or will not come: the driver tells none, or
+    /// skipped the frame, or the log closes.
+    fn flush(&mut self, coming: GpuTimes, wait: Wait) {
+        while let Some(row) = self.pending.front() {
+            let waiting = row.gpu.is_none() && coming == GpuTimes::Coming && wait == Wait::No;
+            if waiting && self.pending.len() <= QUERIES {
+                break;
+            }
+            let row = self.pending.pop_front().expect("a row");
+            let gpu = row
+                .gpu
+                .map_or_else(String::new, |gpu| gpu.as_micros().to_string());
+            self.write_line(&format!("{},{gpu}", row.line));
+        }
+    }
+
+    fn fill(&mut self, times: &[(u64, Duration)]) {
+        for &(frame, time) in times {
+            if let Some(row) = self.pending.iter_mut().find(|row| row.frame == frame) {
+                row.gpu = Some(time);
+            }
         }
     }
 
@@ -140,12 +215,27 @@ impl FrameLog {
             "{},{frame},{ticks},{alpha:.2},{update},{draw},{present}",
             self.frame
         );
-        self.write_line(&line);
+        self.pending.push_back(PendingRow {
+            frame: self.frame,
+            line,
+            gpu: None,
+        });
         self.frame += 1;
+        self.settle(Wait::No);
     }
 
     fn write_line(&mut self, line: &str) {
         if let Err(error) = writeln!(self.out, "{line}") {
+            log::warn!("frame log: {error}");
+        }
+    }
+}
+
+impl Drop for FrameLog {
+    /// The race over: the last rows with their GPU times.
+    fn drop(&mut self) {
+        self.settle(Wait::Yes);
+        if let Err(error) = self.out.flush() {
             log::warn!("frame log: {error}");
         }
     }
@@ -180,6 +270,15 @@ impl FrameStats {
     pub(crate) fn mark(&mut self, scene: Scene, phase: Phase) {
         if self.timing == Timing::Off && self.log.is_none() {
             return;
+        }
+        if scene == Scene::Race
+            && let Some(log) = &mut self.log
+        {
+            match phase {
+                Phase::Update => log.gpu_begin(),
+                Phase::Draw => log.gpu_end(),
+                Phase::Present => {}
+            }
         }
         let now = Instant::now();
         let window = match &mut self.window {
@@ -292,6 +391,8 @@ mod tests {
         let rows: Vec<Vec<u128>> = (text.lines())
             .map(|line| {
                 let mut cells: Vec<&str> = line.split(',').collect();
+                // No GPU time without a driver.
+                assert_eq!(cells.pop(), Some(""));
                 assert_eq!(cells.remove(3), "0.25");
                 cells
                     .iter()
@@ -308,5 +409,32 @@ mod tests {
             assert!(draw >= 2000);
             assert_eq!(frame_us, update + draw + present);
         }
+    }
+
+    /// A row waits for its GPU time, some frames later; one whose time does not come is written
+    /// without it once the queries are all used.
+    #[test]
+    fn rows_wait_for_their_gpu_times() {
+        let out = Shared::default();
+        let mut log = FrameLog::to(Box::new(out.clone()));
+        let row = |frame: u64| PendingRow {
+            frame,
+            line: frame.to_string(),
+            gpu: None,
+        };
+        let lines = || String::from_utf8(out.0.borrow().clone()).expect("text");
+
+        log.pending.extend([row(0), row(1)]);
+        log.flush(GpuTimes::Coming, Wait::No);
+        assert_eq!(lines(), "");
+
+        log.fill(&[(0, Duration::from_micros(9_310))]);
+        log.flush(GpuTimes::Coming, Wait::No);
+        assert_eq!(lines(), "0,9310\n");
+
+        // Frame 1's time does not come.
+        log.pending.extend((2..=QUERIES as u64 + 1).map(row));
+        log.flush(GpuTimes::Coming, Wait::No);
+        assert_eq!(lines(), "0,9310\n1,\n");
     }
 }

@@ -20,6 +20,7 @@ mod frame_stats;
 mod ghosts;
 #[cfg(windows)]
 mod gpu;
+mod gpu_timer;
 mod grid;
 mod headlights;
 mod hud;
