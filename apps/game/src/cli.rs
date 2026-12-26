@@ -100,6 +100,10 @@ pub(crate) struct Cli {
     #[arg(long, value_enum, default_value_t = crate::frame_stats::Timing::Off)]
     pub(crate) frame_stats: crate::frame_stats::Timing,
 
+    /// Testing: each race frame's times, ticks and interpolation, appended to this CSV file.
+    #[arg(long, value_name = "FILE")]
+    pub(crate) frame_log: Option<PathBuf>,
+
     /// Testing: the attract cycle's demo race on --track, with this many views; any key ends it.
     #[arg(long, value_name = "VIEWS", value_parser = clap::value_parser!(u8).range(1..=2))]
     pub(crate) demo: Option<u8>,

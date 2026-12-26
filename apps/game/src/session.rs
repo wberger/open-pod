@@ -614,6 +614,11 @@ impl Session {
         self.decorations = Decorations::new(environment, &self.world);
     }
 
+    /// Where the picture lies between the last two ticks, 0 to 1.
+    pub(crate) fn interpolation_alpha(&self) -> f32 {
+        self.clock.interpolation_alpha()
+    }
+
     /// The moving decorations to draw now, by placement: between the last two ticks, or
     /// `None` once off the track.
     pub(crate) fn object_transforms(&self) -> impl Iterator<Item = Option<Mat4>> + '_ {

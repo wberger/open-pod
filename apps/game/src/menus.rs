@@ -257,7 +257,7 @@ impl Menus {
             saved: settings,
             car_records,
             screenshot: cli.menu.and(cli.screenshot.clone()),
-            stats: FrameStats::new(cli.frame_stats),
+            stats: FrameStats::new(cli.frame_stats, None),
             display: None,
             views: crate::menu_views::MenuViews::new(),
             lobby: NetworkLobby::default(),

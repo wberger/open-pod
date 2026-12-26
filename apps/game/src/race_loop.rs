@@ -23,7 +23,7 @@ use raylib::prelude::*;
 use crate::Racer;
 use crate::cheats::{RaceCheats, Screenshots};
 use crate::cli::Cli;
-use crate::frame_stats::{FrameStats, Phase, Scene};
+use crate::frame_stats::{FrameStats, Phase, RaceStep, Scene};
 use crate::headlights::Headlights;
 use crate::hud::GameHud;
 use crate::human::Driving;
@@ -487,7 +487,7 @@ impl RaceLoop {
             net_race,
             bindings,
             camera_views,
-            stats: FrameStats::new(host.cli.frame_stats),
+            stats: FrameStats::new(host.cli.frame_stats, host.cli.frame_log.as_deref()),
             started,
             last: started,
             last_series_tick: 0,
@@ -514,9 +514,14 @@ impl RaceLoop {
             let Some(driving) = self.handle_input(host, renderer, restart_held) else {
                 return Ok(Stop::Restart);
             };
+            let ticks = self.session.ticks;
             if let Some(stop) = self.step(host, renderer, &driving, frame_micros, *restart_held) {
                 return Ok(stop);
             }
+            self.stats.step(RaceStep {
+                ticks: self.session.ticks.wrapping_sub(ticks),
+                alpha: self.session.interpolation_alpha(),
+            });
             self.present(host, renderer, loading);
             if self.capture(host)? {
                 break;

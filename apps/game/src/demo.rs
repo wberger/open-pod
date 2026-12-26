@@ -23,7 +23,7 @@ use raylib::prelude::*;
 use crate::cheats::Labels;
 use crate::cli::Cli;
 use crate::demo_director::{Beat, Cut, Director, Shown};
-use crate::frame_stats::{FrameStats, Phase, Scene};
+use crate::frame_stats::{FrameStats, Phase, RaceStep, Scene};
 use crate::hud::{GameHud, HudRace, frame_dt};
 use crate::menus::Menus;
 use crate::pads::Pads;
@@ -199,7 +199,7 @@ fn frames(
     peripherals: &mut Peripherals<'_>,
 ) -> Result<DemoEnd> {
     let Canvas { renderer, hud } = canvas;
-    let mut stats = FrameStats::new(cli.frame_stats);
+    let mut stats = FrameStats::new(cli.frame_stats, cli.frame_log.as_deref());
     let started = Instant::now();
     let mut last = started;
     let mut last_series_tick = 0;
@@ -226,7 +226,12 @@ fn frames(
             Beat::Running(None) => {}
         }
 
+        let ticks = session.ticks;
         session.frame(&[], frame_micros);
+        stats.step(RaceStep {
+            ticks: session.ticks.wrapping_sub(ticks),
+            alpha: session.interpolation_alpha(),
+        });
         if let Some(audio) = &mut session.audio {
             for command in audio.drain() {
                 peripherals.speakers.race(command);
