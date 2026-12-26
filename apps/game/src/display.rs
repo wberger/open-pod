@@ -7,10 +7,29 @@
 //!  borderless: the monitor's size      exclusive: the window resized, then fullscreen
 //! ```
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use open_pod_menu::{GraphicsSettings, Resolution, VSync, WindowMode};
+use open_pod_physics::FrameSnap;
 use raylib::prelude::*;
 
 use crate::cli::Cli;
+
+/// Microseconds in a second.
+const MICROS_PER_SECOND: u64 = 1_000_000;
+
+/// The refresh interval the frames are shown on, in microseconds; [`OFF_THE_REFRESH`] without
+/// V-Sync or a known refresh rate. As the swap interval it mirrors, it holds for the window.
+static REFRESH_MICROS: AtomicU64 = AtomicU64::new(OFF_THE_REFRESH);
+const OFF_THE_REFRESH: u64 = 0;
+
+/// Delta-time snapping for a race's frames, while they are shown on the refresh.
+pub(crate) fn frame_snap() -> Option<FrameSnap> {
+    match REFRESH_MICROS.load(Ordering::Relaxed) {
+        OFF_THE_REFRESH => None,
+        micros => Some(FrameSnap::new(micros)),
+    }
+}
 
 /// A step from one window state to another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,6 +147,11 @@ impl Display {
         // (4 at 60 on 240 Hz) would stay after the limit is gone.
         glfw::swap_interval(pacing.interval);
         rl.set_target_fps(pacing.limiter);
+        let refresh_micros = match (pacing.interval, refresh) {
+            (0, _) | (_, 0) => OFF_THE_REFRESH,
+            _ => MICROS_PER_SECOND / u64::from(refresh),
+        };
+        REFRESH_MICROS.store(refresh_micros, Ordering::Relaxed);
         self.applied = Some(*settings);
     }
 }

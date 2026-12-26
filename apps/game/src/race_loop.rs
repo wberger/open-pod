@@ -442,6 +442,8 @@ struct RaceLoop {
     last: Instant,
     /// The last `--screenshot-every` frame's tick.
     last_series_tick: u32,
+    /// The frame times snapped to the display's refresh, with V-Sync.
+    snap: Option<open_pod_physics::FrameSnap>,
 }
 
 impl RaceLoop {
@@ -491,6 +493,7 @@ impl RaceLoop {
             started,
             last: started,
             last_series_tick: 0,
+            snap: crate::display::frame_snap(),
         })
     }
 
@@ -508,8 +511,9 @@ impl RaceLoop {
                 return Ok(stop);
             }
             let now = Instant::now();
-            let frame_micros = (now - self.last).as_micros() as u64;
+            let measured = (now - self.last).as_micros() as u64;
             self.last = now;
+            let frame_micros = (self.snap.as_mut()).map_or(measured, |snap| snap.snap(measured));
 
             let Some(driving) = self.handle_input(host, renderer, restart_held) else {
                 return Ok(Stop::Restart);

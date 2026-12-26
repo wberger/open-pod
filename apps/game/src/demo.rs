@@ -203,13 +203,15 @@ fn frames(
     let started = Instant::now();
     let mut last = started;
     let mut last_series_tick = 0;
+    let mut snap = crate::display::frame_snap();
     while !rl.window_should_close() {
         if interrupted(rl, peripherals.pads) {
             return Ok(DemoEnd::Interrupted);
         }
         let now = Instant::now();
-        let frame_micros = (now - last).as_micros() as u64;
+        let measured = (now - last).as_micros() as u64;
         last = now;
+        let frame_micros = (snap.as_mut()).map_or(measured, |snap| snap.snap(measured));
 
         let shown: Vec<Shown> = (0..session.viewers.len())
             .map(|view| Shown {

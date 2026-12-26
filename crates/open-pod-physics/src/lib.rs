@@ -44,7 +44,7 @@ pub use beacons::{BeaconCrossing, Chains, CrossingDirection, ScriptedBeacon, Tun
 pub use camera::{Camera, CameraPose, rear_pose};
 pub use camera_script::CameraEvent;
 pub use car::{CHASSIS, Car, FaceRef, PARTS, Part, WHEELS, box_extents};
-pub use clock::{FrameClock, InputLatch, TICK_DT};
+pub use clock::{FrameClock, FrameSnap, InputLatch, TICK_DT};
 pub use collide::{Hull, PIECES, collide, collide_all};
 pub use damage::{Collisions, Damage};
 pub use followed_trails::FollowedTrails;
