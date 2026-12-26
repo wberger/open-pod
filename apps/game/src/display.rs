@@ -23,6 +23,19 @@ const MICROS_PER_SECOND: u64 = 1_000_000;
 static REFRESH_MICROS: AtomicU64 = AtomicU64::new(OFF_THE_REFRESH);
 const OFF_THE_REFRESH: u64 = 0;
 
+/// The size the race is drawn in, packed as `width << 32 | height`; [`WINDOW_SIZE`] to follow
+/// the window. Borderless takes the resolution option, scaled up to the monitor.
+static RENDER_SIZE: AtomicU64 = AtomicU64::new(WINDOW_SIZE);
+const WINDOW_SIZE: u64 = 0;
+
+/// The size the race is drawn in, for a `window` of this size.
+pub(crate) fn render_size(window: (i32, i32)) -> (i32, i32) {
+    match RENDER_SIZE.load(Ordering::Relaxed) {
+        WINDOW_SIZE => window,
+        packed => ((packed >> 32) as i32, packed as u32 as i32),
+    }
+}
+
 /// Delta-time snapping for a race's frames, while they are shown on the refresh.
 pub(crate) fn frame_snap() -> Option<FrameSnap> {
     match REFRESH_MICROS.load(Ordering::Relaxed) {
@@ -133,6 +146,16 @@ impl Display {
             }
         }
         self.window = wanted;
+        let render_size = match settings.window {
+            WindowMode::Borderless => match settings.resolution {
+                Resolution { width, height } if width > 0 && height > 0 => {
+                    u64::from(width) << 32 | u64::from(height)
+                }
+                _ => WINDOW_SIZE,
+            },
+            WindowMode::Windowed | WindowMode::Exclusive => WINDOW_SIZE,
+        };
+        RENDER_SIZE.store(render_size, Ordering::Relaxed);
 
         let hint = WindowState::default().set_vsync_hint(true);
         let vsync = self.vsync.unwrap_or(settings.vsync);

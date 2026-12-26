@@ -581,15 +581,8 @@ impl FrontEnd {
         let editing = &screen.editing;
         match row {
             Row::Mode => (words.window(editing.window).to_owned(), Change::Free),
-            // Borderless takes the monitor's size.
-            Row::Resolution => match editing.window {
-                WindowMode::Borderless => {
-                    (graphics_texts::resolution(screen.monitor), Change::Fixed)
-                }
-                WindowMode::Windowed | WindowMode::Exclusive => {
-                    (graphics_texts::resolution(editing.resolution), Change::Free)
-                }
-            },
+            // Borderless draws in it, scaled up to the monitor.
+            Row::Resolution => (graphics_texts::resolution(editing.resolution), Change::Free),
             Row::VSync => (words.vsync(editing.vsync).to_owned(), Change::Free),
             Row::FrameRate => (
                 graphics_texts::frame_rate(editing.frame_rate, words),
@@ -782,8 +775,8 @@ mod tests {
         fe.option(row * PER_ROW + VALUE_OPTION).label.text.clone()
     }
 
-    /// The mode's + steps it on; borderless fixes the resolution at the monitor's; OK keeps
-    /// the change and goes back to the options.
+    /// The mode's + steps it on; borderless keeps the resolution, drawn in it and scaled up to
+    /// the monitor, and lets it change; OK keeps the change and goes back to the options.
     #[test]
     fn ok_keeps_the_changes() {
         let Some(fe) = front_end() else {
@@ -795,8 +788,14 @@ mod tests {
         assert_eq!(value(&fe, 1), "1280 x 800");
         click(&mut fe, MORE_OPTION);
         assert_eq!(value(&fe, 0), "Borderless");
-        assert_eq!(value(&fe, 1), "1920 x 1080");
-        assert_eq!(fe.option(PER_ROW + LESS_OPTION).state, OptionState::Hidden);
+        assert_eq!(value(&fe, 1), "1280 x 800");
+        assert_eq!(
+            fe.option(PER_ROW + LESS_OPTION).state,
+            OptionState::Selectable
+        );
+        click(&mut fe, PER_ROW + MORE_OPTION);
+        let chosen = value(&fe, 1);
+        assert_ne!(chosen, "1280 x 800");
         click(&mut fe, 3 * PER_ROW + LESS_OPTION);
         assert_eq!(value(&fe, 3), "Unlimited");
         click(&mut fe, 3 * PER_ROW + LESS_OPTION);
@@ -805,6 +804,7 @@ mod tests {
         assert_eq!(fe.menu_id(), MenuId::Options);
         let graphics = fe.settings().graphics;
         assert_eq!(graphics.window, WindowMode::Borderless);
+        assert_eq!(graphics_texts::resolution(graphics.resolution), chosen);
         assert_eq!(graphics.frame_rate, FrameRate::Hz240);
     }
 

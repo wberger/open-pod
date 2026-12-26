@@ -21,7 +21,7 @@ use open_pod_physics::{
 };
 use open_pod_render::{
     CarLight, CarLook, ClipPlanes, Culling, FlareView, Frustum, GpuScene, GpuSkidMarks, GpuSky,
-    GpuSmoke, GpuTrack, LensFlare, Occluders, PartLight, SpecularView, Viewport,
+    GpuSmoke, GpuTrack, LensFlare, Occluders, PartLight, RenderTarget, SpecularView, Viewport,
 };
 use raylib::prelude::*;
 
@@ -115,6 +115,8 @@ pub(crate) struct RaceRenderer {
     pub(crate) rear: RearView,
     /// `FOX`'s headlights.
     pub(crate) headlights: Headlights,
+    /// The views' picture, copied to the window under the HUD.
+    target: Option<RenderTarget>,
 }
 
 /// One car on screen: its scene, lit by the light shader, and how its parts sit.
@@ -362,6 +364,7 @@ impl RaceRenderer {
             signs: Vec::new(),
             rear: RearView::default(),
             headlights: Headlights::new(cars.humans.iter().chain(cars.rivals).copied()),
+            target: None,
             humans,
             rivals,
             ghosts,
@@ -459,9 +462,30 @@ impl RaceRenderer {
     ) {
         let Overlays { hud, labels } = overlays;
         stats.mark(Scene::Race, Phase::Update);
-        let screen = (rl.get_screen_width(), rl.get_screen_height());
+        // The views in the render target's pixels; the HUD in the window's, over the picture.
+        let window = (rl.get_screen_width(), rl.get_screen_height());
+        let render = crate::display::render_size(window);
+        let target = match RenderTarget::sized(self.target.take(), rl, thread, render) {
+            Ok(target) => Some(target),
+            Err(error) => {
+                log::warn!("render target: {error}");
+                None
+            }
+        };
+        // Without a render target, the views go straight to the window.
+        let screen = target.as_ref().map_or(window, RenderTarget::size);
+        let area = open_pod_render::picture_area(screen, window);
         let layout = ScreenLayout::of(session.viewers.len(), self.split);
         let viewports = open_pod_render::views(layout, screen);
+        let hud_viewports: Vec<Viewport> =
+            (open_pod_render::views(layout, (area.width, area.height)))
+                .into_iter()
+                .map(|view| Viewport {
+                    x: view.x + area.x,
+                    y: view.y + area.y,
+                    ..view
+                })
+                .collect();
 
         let dt = self.animate(session, seconds);
         let headlights = self.headlights.burning(session.shown_poses().into_iter());
@@ -475,12 +499,18 @@ impl RaceRenderer {
             .collect();
         let rear = self.rear_shot(session, screen, fov);
         let names = match labels {
-            Labels::On if shots.len() == 1 => label_points(rl, session, &shots[0]),
+            Labels::On if shots.len() == 1 => {
+                let scale = area.width as f32 / screen.0.max(1) as f32;
+                label_points(rl, session, &shots[0], scale)
+            }
             _ => Vec::new(),
         };
 
         let clear = open_pod_render::convert::color(self.scene.sky.clear);
         let mut d = rl.begin_drawing(thread);
+        if let Some(target) = &target {
+            target.begin();
+        }
         d.clear_background(clear);
         for (k, shot) in shots.iter().enumerate() {
             // Cars and objects in this view's light (their highlight follows its camera).
@@ -496,7 +526,13 @@ impl RaceRenderer {
                 .clear_background(Color::BLACK);
             self.draw_view(&mut d, session, 0, shot, screen, seconds);
         }
-        hud.draw(&mut d, &viewports, session, &names);
+        if let Some(target) = &target {
+            target.end();
+            d.clear_background(Color::BLACK);
+            target.present(&mut d, area);
+        }
+        self.target = target;
+        hud.draw(&mut d, &hud_viewports, session, &names);
         stats.mark(Scene::Race, Phase::Draw);
     }
 
@@ -733,7 +769,13 @@ const LABEL_HALF_DEPTH: f32 = 70.0;
 const LABEL_NEAREST: f32 = 1.0;
 
 /// `LABEL`'s names: every other racer in front of the camera, at its chassis' place on the screen.
-fn label_points<'s>(rl: &RaylibHandle, session: &'s Session, shot: &Shot) -> Vec<Label<'s>> {
+/// The labels in the view's pixels times `scale`: the window's, where the HUD is drawn.
+fn label_points<'s>(
+    rl: &RaylibHandle,
+    session: &'s Session,
+    shot: &Shot,
+    scale: f32,
+) -> Vec<Label<'s>> {
     let view = session.view(0);
     let (width, height) = shot.viewport.size();
     session
@@ -753,7 +795,7 @@ fn label_points<'s>(rl: &RaylibHandle, session: &'s Session, shot: &Shot) -> Vec
             };
             Some(Label {
                 name,
-                at: (point.x, point.y),
+                at: (point.x * scale, point.y * scale),
                 size,
             })
         })
