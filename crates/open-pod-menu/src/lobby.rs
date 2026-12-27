@@ -30,7 +30,7 @@ use crate::net_lobby::Stage;
 use crate::sessions::Role;
 use crate::time_attack::GameMode;
 use open_pod_formats::menu::OptionState;
-use open_pod_frame::{SpriteDraw, TextDraw};
+use open_pod_frame::{SpriteDraw, TextDraw, UNTINTED};
 use open_pod_hud::{FontId, TextSize};
 use serde::{Deserialize, Serialize};
 
@@ -982,6 +982,7 @@ impl FrontEnd {
                 x: PREVIEW_TEXT_X,
                 y,
                 text,
+                tint: UNTINTED,
             })
             .collect()
     }

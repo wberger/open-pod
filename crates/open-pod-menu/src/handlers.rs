@@ -6,7 +6,7 @@
 use open_pod_formats::car::CarSettings;
 use open_pod_formats::menu::{NO_IMAGE, OptionKind, OptionState};
 use open_pod_formats::track::TrackDirection;
-use open_pod_frame::TextDraw;
+use open_pod_frame::{TextDraw, UNTINTED};
 use open_pod_hud::{FontId, Players, TextSize};
 use open_pod_input::Player;
 use open_pod_options::{DamageMode, Difficulty, Gearbox, RunKind, Views};
@@ -832,6 +832,7 @@ impl FrontEnd {
             x: CENTRE.0 - width / 2,
             y: CENTRE.1 + height / 2,
             text,
+            tint: UNTINTED,
         })
     }
 

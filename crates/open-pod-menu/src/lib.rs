@@ -77,7 +77,9 @@ pub use graphics_settings::{
 pub use loading::{LOADING_SCREEN, LoadingBar, loading_frame};
 pub use menu_id::MenuId;
 pub use net_lobby::{LobbyShare, Seats, Stage};
-pub use open_pod_frame::{MenuFrame, Part, Span, Split, SpriteDraw, SpriteMirror, TextDraw, Tint};
+pub use open_pod_frame::{
+    MenuFrame, Part, Span, Split, SpriteDraw, SpriteMirror, TextDraw, Tint, UNTINTED,
+};
 pub use records_screen::{
     COLUMNS, RecordCell, RecordRow, RecordsOrigin, RecordsRequest, TRACKS_PER_PAGE,
 };

@@ -22,7 +22,7 @@ use crate::front_end::FrontEnd;
 use crate::menu_id::MenuId;
 use crate::results::FONT;
 use crate::time_attack::GameMode;
-use open_pod_frame::TextDraw;
+use open_pod_frame::{TextDraw, UNTINTED};
 
 /// The lines' column and rows: the middles of their boxes.
 const CENTRE_X: i32 = i32::midpoint(50, 235);
@@ -162,6 +162,7 @@ impl FrontEnd {
                     x: CENTRE_X - width / 2,
                     y: line + height / 2,
                     text,
+                    tint: UNTINTED,
                 }
             })
             .collect()

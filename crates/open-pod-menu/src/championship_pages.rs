@@ -27,7 +27,7 @@ use open_pod_math::Fixed;
 use crate::attack_results::rank;
 use crate::championship::{Championship, Ranking, Score, penalty_time};
 use crate::results::{Band, Finish, Page, RaceResults, ResultTexts, TITLE_LINE, Writer, fill};
-use open_pod_frame::TextDraw;
+use open_pod_frame::{TextDraw, UNTINTED};
 
 /// The columns' middles.
 const RANK: i32 = 56;
@@ -399,6 +399,7 @@ pub(crate) fn track_names(names: &[String], next: &str) -> Vec<TextDraw> {
         x,
         y,
         text: text.to_owned(),
+        tint: UNTINTED,
     };
     for (k, name) in names.iter().enumerate() {
         w.push(draw(name, DONE_AT.0, DONE_AT.1 + DONE_STEP * k as i32));

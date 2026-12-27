@@ -5,11 +5,11 @@
 //! style's preview.
 //!
 //! ```text
-//!  Graphics (70)                   (after a restart)
+//!  Graphics (70)
 //!  Mode        [−] Windowed   [+]  ┌──────────┐
 //!  Resolution  [−] 1280 x 800 [+]  │ preview  │
 //!  …           (8 rows)            └──────────┘
-//!                                   [BACK] [OK]
+//!           (Restart to apply)      [BACK] [OK]
 //!  BACK, Escape: changes dropped    OK: kept in the settings, which the game applies and saves
 //! ```
 
@@ -30,7 +30,7 @@ use open_pod_hud::{FontId, TextSize};
 
 use crate::handlers::Flow;
 
-use crate::{Part, Split, SpriteDraw, SpriteMirror, TextDraw};
+use crate::{Part, Split, SpriteDraw, SpriteMirror, TextDraw, UNTINTED};
 use open_pod_formats::menu::OptionState;
 
 /// The menu whose screen file it draws from: the pause menu's.
@@ -228,6 +228,14 @@ pub(crate) const OK_FRAME: Frame = Frame {
     left: 442,
     right: 538,
 };
+/// The line BACK's letters stand on, in its image (menu 13's).
+const BACK_BASELINE: i32 = 438;
+/// Font 2's descent at full size: the line its glyphs stand on lies this far below its
+/// letters' baseline.
+const DESCENT: i32 = 5;
+/// A setting waiting for a restart: its label and value, and the hint, in the lobby's green.
+const PENDING_TINT: [u8; 3] = [90, 255, 90];
+
 /// OK's right inset, the multi player buttons' left.
 pub(crate) const OK_INSET: i32 = SCREEN_WIDTH - OK_FRAME.right;
 
@@ -686,30 +694,48 @@ impl FrontEnd {
         let words = graphics_texts::words(self.settings.language);
         let mut texts = self.heading(words.graphics);
         texts.extend(self.style_captions(words));
-        let screen = &self.graphics;
-        if screen.editing.antialiasing != screen.window_antialiasing {
+        if self.restart_pending() {
             texts.push(self.restart_hint(words));
         }
         (plates, texts)
     }
 
-    /// That the antialiasing waits for a restart: right of the heading, ending with the
-    /// preview, its foot on the heading's.
+    /// The antialiasing chosen differs from the window's, which keeps its own until a restart.
+    fn restart_pending(&self) -> bool {
+        let screen = &self.graphics;
+        screen.editing.antialiasing != screen.window_antialiasing
+    }
+
+    /// An option label's tint: green for the antialiasing row's label and value while it waits
+    /// for a restart.
+    pub(crate) fn label_tint(&self, menu: MenuId, option: usize) -> [u8; 3] {
+        let row = ROWS
+            .iter()
+            .position(|&r| r == Row::Antialiasing)
+            .unwrap_or(0);
+        let base = row * PER_ROW;
+        let marked = option == base || option == base + VALUE_OPTION;
+        if menu == MenuId::Graphics && marked && self.restart_pending() {
+            PENDING_TINT
+        } else {
+            UNTINTED
+        }
+    }
+
+    /// That the antialiasing waits for a restart: full size, on BACK's baseline, ending as far
+    /// left of BACK as OK is right of it.
     fn restart_hint(&self, words: &Words) -> TextDraw {
         let text = words.restart;
-        let (width, _) = self
-            .fonts
-            .get(CAPTION_FONT)
-            .measure(text.as_bytes(), TextSize::Half);
-        let (_, heading_height) =
-            (self.fonts.get(HEADING_FONT)).measure(words.graphics.as_bytes(), TextSize::Full);
-        let (top, bottom) = HEADING_BAND;
+        let size = TextSize::Full;
+        let (width, _) = self.fonts.get(CAPTION_FONT).measure(text.as_bytes(), size);
+        let gap = OK_FRAME.left - BACK_FRAME.right;
         TextDraw {
             font: CAPTION_FONT,
-            size: TextSize::Half,
-            x: PREVIEW.right - width,
-            y: top + (bottom - top - heading_height) / 2 + heading_height,
+            size,
+            x: BACK_FRAME.left - gap - width,
+            y: BACK_BASELINE + DESCENT,
             text: text.to_owned(),
+            tint: PENDING_TINT,
         }
     }
 
@@ -732,6 +758,7 @@ impl FrontEnd {
                     x: centre - width / 2,
                     y,
                     text: text.to_owned(),
+                    tint: UNTINTED,
                 }
             })
             .collect()
@@ -756,6 +783,7 @@ impl FrontEnd {
                 x: HEADING_LEFT + at,
                 y: top + (bottom - top - height) / 2 + height,
                 text: letter.to_string(),
+                tint: UNTINTED,
             })
             .collect()
     }
@@ -885,27 +913,46 @@ mod tests {
         assert!(!shown(&mut fe));
     }
 
-    /// The hint, in every language, fits between the heading and the preview's right edge.
+    /// While pending, the row's label and value and the hint are green; back, white and gone.
     #[test]
-    fn the_restart_hint_fits_right_of_the_heading() {
+    fn a_pending_antialiasing_is_green() {
         let Some(fe) = front_end() else {
             return;
         };
+        let mut fe = fe.with_window_antialiasing(Antialiasing::Msaa4);
+        open(&mut fe);
+        let words = graphics_texts::words(fe.settings.language);
+        let tint = |fe: &mut FrontEnd, text: &str| {
+            let frame = fe.frame();
+            frame.texts.iter().find(|t| t.text == text).map(|t| t.tint)
+        };
+        click(&mut fe, ANTIALIASING * PER_ROW + MORE_OPTION);
+        for text in ["Antialiasing", "Off", words.restart] {
+            assert_eq!(tint(&mut fe, text), Some(PENDING_TINT), "{text}");
+        }
+        click(&mut fe, ANTIALIASING * PER_ROW + MORE_OPTION);
+        assert_eq!(tint(&mut fe, "Antialiasing"), Some(UNTINTED));
+        assert_eq!(tint(&mut fe, "MSAA 4x"), Some(UNTINTED));
+        assert_eq!(tint(&mut fe, words.restart), None);
+    }
+
+    /// The hint, in every language, ends as far left of BACK as OK is right of it, on BACK's
+    /// line, clear of the rows' left.
+    #[test]
+    fn the_restart_hint_stands_before_back() {
+        let Some(fe) = front_end() else {
+            return;
+        };
+        let gap = OK_FRAME.left - BACK_FRAME.right;
         for language in open_pod_data::Language::ALL {
-            let words = graphics_texts::words(language);
-            let heading = fe.heading(words.graphics);
-            let last = heading.last().unwrap();
+            let hint = fe.restart_hint(graphics_texts::words(language));
             let (width, _) = fe
                 .fonts
-                .get(HEADING_FONT)
-                .measure(last.text.as_bytes(), TextSize::Full);
-            let hint = fe.restart_hint(words);
-            let (hint_width, _) = fe
-                .fonts
-                .get(CAPTION_FONT)
-                .measure(hint.text.as_bytes(), TextSize::Half);
-            assert!(hint.x > last.x + width, "{}", hint.text);
-            assert!(hint.x + hint_width <= PREVIEW.right, "{}", hint.text);
+                .get(hint.font)
+                .measure(hint.text.as_bytes(), hint.size);
+            assert_eq!(hint.x + width, BACK_FRAME.left - gap, "{}", hint.text);
+            assert!(hint.x >= LABEL_X[0], "{}", hint.text);
+            assert_eq!(hint.y, BACK_BASELINE + DESCENT, "{}", hint.text);
         }
     }
 

@@ -26,7 +26,7 @@ use crate::function::Function;
 use crate::handlers::Flow;
 use crate::menu_id::MenuId;
 use open_pod_formats::menu::OptionState;
-use open_pod_frame::{Part, SpriteDraw, TextDraw};
+use open_pod_frame::{Part, SpriteDraw, TextDraw, UNTINTED};
 
 /// The functions of this module.
 pub(crate) const FUNCTIONS: [Function; 5] = [
@@ -478,6 +478,7 @@ impl FrontEnd {
                     x: TEXT_COLUMNS[button % 2] - width / 2,
                     y: TEXT_ROWS[button / 2] + height / 2,
                     text: text.to_owned(),
+                    tint: UNTINTED,
                 }
             })
             .chain(self.notice_text())
@@ -521,6 +522,7 @@ impl FrontEnd {
                 x: PANEL_MIDDLE - width / 2,
                 y,
                 text: text.to_owned(),
+                tint: UNTINTED,
             }
         };
         [
@@ -548,6 +550,7 @@ impl FrontEnd {
             x: NOTICE_AT.0 - width / 2,
             y: NOTICE_AT.1,
             text: text.to_owned(),
+            tint: UNTINTED,
         })
     }
 }

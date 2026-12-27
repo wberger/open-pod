@@ -21,7 +21,7 @@ use open_pod_hud::{FontId, HudFonts, TextSize, time};
 use open_pod_math::Fixed;
 use open_pod_options::RunKind;
 
-use open_pod_frame::{Span, TextDraw, Tint};
+use open_pod_frame::{Span, TextDraw, Tint, UNTINTED};
 
 pub(crate) const FONT: FontId = FontId(2);
 /// The character the pages measure by.
@@ -250,6 +250,7 @@ impl Writer {
             x,
             y,
             text: text.to_owned(),
+            tint: UNTINTED,
         });
     }
 

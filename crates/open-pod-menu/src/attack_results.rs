@@ -17,7 +17,7 @@ use open_pod_hud::{Anchor, FontId, HudFonts, TextSize, time};
 use open_pod_math::Fixed;
 
 use crate::results::{AttackResult, Band, MEASURE, Page, ResultTexts, TITLE_LINE, Writer, fill};
-use open_pod_frame::TextDraw;
+use open_pod_frame::{TextDraw, UNTINTED};
 
 /// Page 0's title lines and their column.
 const THREE_LAPS_TITLE: i32 = 74;
@@ -299,6 +299,7 @@ impl Writer {
             x,
             y,
             text,
+            tint: UNTINTED,
         });
     }
 }

@@ -100,13 +100,14 @@ impl GpuMenu {
 
         for text in &frame.texts {
             let at = (text.font, text.x, text.y, text.size);
+            let [r, g, b] = text.tint;
             self.glyphs.draw_text_shaded(
                 d,
                 fonts,
                 at,
                 text.text.as_bytes(),
                 (left, top, scale),
-                white,
+                Color::new(r, g, b, OPAQUE),
             );
         }
 

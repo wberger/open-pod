@@ -3,7 +3,7 @@
 //! menu's extras. Coordinates are the 640×480 screen's.
 
 use open_pod_formats::menu::{Align, Frame, MenuOption, OptionKind};
-use open_pod_frame::{MenuFrame, Span, SpriteDraw, SpriteMirror, TextDraw};
+use open_pod_frame::{MenuFrame, Span, SpriteDraw, SpriteMirror, TextDraw, UNTINTED};
 use open_pod_hud::{FontId, TextSize};
 
 use crate::front_end::{FrontEnd, poly_variable};
@@ -112,8 +112,9 @@ impl FrontEnd {
                 _ => None,
             };
             if let Some(text) = text
-                && let Some(draw) = self.label(option, text)
+                && let Some(mut draw) = self.label(option, text)
             {
+                draw.tint = self.label_tint(menu, index);
                 frame.texts.push(draw);
             }
             if let OptionKind::EditBox(edit) = &option.kind
@@ -237,6 +238,7 @@ impl FrontEnd {
                 x: x - width / 2,
                 y: y + height / 2,
                 text,
+                tint: UNTINTED,
             }
         };
         let settings = self.setup();
@@ -298,6 +300,7 @@ impl FrontEnd {
             x,
             y,
             text: text.to_owned(),
+            tint: UNTINTED,
         })
     }
 

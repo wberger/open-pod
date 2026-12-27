@@ -16,7 +16,7 @@
 use open_pod_formats::image::rgb555;
 use open_pod_hud::{FontId, HudFonts, TextSize};
 
-use open_pod_frame::{MenuFrame, Span, SpriteDraw, SpriteMirror, TextDraw};
+use open_pod_frame::{MenuFrame, Span, SpriteDraw, SpriteMirror, TextDraw, UNTINTED};
 
 /// The image's file, `MIMG\62.IMG`, and its one image.
 pub const LOADING_SCREEN: i32 = 62;
@@ -104,6 +104,7 @@ pub fn loading_frame(
             x: WAIT_CENTRE - text_width / 4 * 2,
             y: WAIT_Y,
             text: text.to_owned(),
+            tint: UNTINTED,
         });
     }
     frame

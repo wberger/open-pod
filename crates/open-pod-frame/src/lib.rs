@@ -58,7 +58,12 @@ pub struct TextDraw {
     pub y: i32,
     /// The text.
     pub text: String,
+    /// The glyphs' colour, multiplied: [`UNTINTED`] keeps them as drawn.
+    pub tint: [u8; 3],
 }
+
+/// A [`TextDraw`]'s tint keeping the glyphs' own colours.
+pub const UNTINTED: [u8; 3] = [255; 3];
 
 /// A row of pixels filled with a colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

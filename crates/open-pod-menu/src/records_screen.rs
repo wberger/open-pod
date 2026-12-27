@@ -20,7 +20,7 @@ use crate::function::Function;
 use crate::handlers::Flow;
 use crate::menu_id::MenuId;
 use crate::results::FONT;
-use open_pod_frame::TextDraw;
+use open_pod_frame::{TextDraw, UNTINTED};
 
 /// The functions of this module.
 pub(crate) const FUNCTIONS: [Function; 5] = [
@@ -183,6 +183,7 @@ impl FrontEnd {
             x,
             y,
             text,
+            tint: UNTINTED,
         };
         for (slot, row) in self.records.rows.iter().enumerate() {
             let offset = ROW_STEP * slot as i32;

@@ -14,7 +14,7 @@ use open_pod_formats::menu::{Frame, SCREEN_HEIGHT, SCREEN_WIDTH};
 use open_pod_hud::{FontId, HudFonts, TextSize};
 
 use crate::menu_id::MenuId;
-use open_pod_frame::{Span, TextDraw};
+use open_pod_frame::{Span, TextDraw, UNTINTED};
 
 /// The game redraws once a frame; the port steps the animations at 60 Hz *(inferred: the
 /// original's page flips wait for the display)*.
@@ -318,6 +318,7 @@ pub(crate) fn cursor(fonts: &HudFonts, (x, y): (i32, i32)) -> TextDraw {
         x,
         y: line,
         text: CURSOR_GLYPH.to_owned(),
+        tint: UNTINTED,
     }
 }
 

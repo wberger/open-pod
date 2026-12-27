@@ -61,7 +61,7 @@ const ENGLISH: Words = Words {
     ],
     splits: ["Horizontal", "Vertical"],
     cars: ["Portraits", "3D models"],
-    restart: "Takes effect after a restart",
+    restart: "Restart to apply",
 };
 
 const FRENCH: Words = Words {
@@ -88,7 +88,7 @@ const FRENCH: Words = Words {
     ],
     splits: ["Horizontal", "Vertical"],
     cars: ["Portraits", "Modeles 3D"],
-    restart: "Actif au prochain demarrage",
+    restart: "Redemarrage requis",
 };
 
 const GERMAN: Words = Words {
@@ -121,7 +121,7 @@ const GERMAN: Words = Words {
     ],
     splits: ["Horizontal", "Vertikal"],
     cars: ["Bilder", "3D Modelle"],
-    restart: "Wirkt nach einem Neustart",
+    restart: "Neustart noetig",
 };
 
 const SPANISH: Words = Words {
@@ -154,7 +154,7 @@ const SPANISH: Words = Words {
     ],
     splits: ["Horizontal", "Vertical"],
     cars: ["Imagenes", "Modelos 3D"],
-    restart: "Activo tras reiniciar",
+    restart: "Requiere reinicio",
 };
 
 const ITALIAN: Words = Words {
@@ -187,7 +187,7 @@ const ITALIAN: Words = Words {
     ],
     splits: ["Orizzontale", "Verticale"],
     cars: ["Immagini", "Modelli 3D"],
-    restart: "Attivo al prossimo avvio",
+    restart: "Riavvio richiesto",
 };
 
 /// The words in `language`.

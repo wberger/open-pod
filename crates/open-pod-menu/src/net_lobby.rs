@@ -24,7 +24,7 @@ use crate::lobby::{Centre, Duel, LobbyGame, options};
 use crate::menu_id::MenuId;
 use crate::sessions::{HostKey, NetRequest, Role, Transport};
 use open_pod_formats::menu::OptionState;
-use open_pod_frame::{Span, TextDraw};
+use open_pod_frame::{Span, TextDraw, UNTINTED};
 
 /// The rows, the most humans.
 pub(crate) const MOST_PLAYERS: usize = 8;
@@ -578,6 +578,7 @@ impl FrontEnd {
                     x: KEY_MIDDLE - width / 2,
                     y: y + height / 2,
                     text: text.to_owned(),
+                    tint: UNTINTED,
                 }
             })
             .collect()
@@ -716,6 +717,7 @@ impl FrontEnd {
             x: COUNTDOWN_AT.0 - width / 2,
             y: COUNTDOWN_AT.1 + height / 2,
             text,
+            tint: UNTINTED,
         })
     }
 
