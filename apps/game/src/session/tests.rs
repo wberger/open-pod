@@ -335,6 +335,73 @@ fn a_human_checked_in_place_moves_up() {
     assert_eq!(&s.ranking.order()[..2], [PLAYER, rival]);
 }
 
+/// A car whose lap just counted ranks behind those that crossed the line well before it: its
+/// place on the track graph counts as past the line, though the nearest point may still be
+/// before it. BELTANE's start, seven computer drivers.
+#[test]
+fn a_car_just_over_the_line_does_not_lead() {
+    const RACE_FRAMES: usize = 10 * 60;
+    let just = Fixed::from_raw(Fixed::ONE.raw() / 4);
+    let well_before = Fixed::ONE;
+
+    let Some(data) = crate::fixtures::game_data() else {
+        return;
+    };
+    let car = crate::fixtures::car(&data, crate::fixtures::TEST_CAR);
+    let track = crate::fixtures::track(&data, crate::fixtures::TEST_TRACK);
+    let (rivals, _) = crate::race_start::load_rivals(
+        &data,
+        open_pod_menu::Style::Voodoo,
+        &track,
+        Difficulty::Normal,
+        &["AV1"],
+        7,
+    )
+    .expect("rivals");
+    let player = crate::race_start::Player {
+        car: &car,
+        settings: &car.settings,
+        gearbox: open_pod_physics::Gearbox::Automatic,
+    };
+    let mut s = crate::race_start::start_session(
+        &track,
+        &[player],
+        &rivals,
+        Difficulty::Normal,
+        open_pod_physics::DamageMode::Off,
+        crate::race_start::Run::race(3),
+    )
+    .expect("session");
+    s.go();
+
+    for _ in 0..RACE_FRAMES {
+        s.frame(&[], FRAME);
+        let progress: Vec<_> = s
+            .ranking
+            .order()
+            .iter()
+            .map(|&r| {
+                let race = s.race_of(r).expect("a race");
+                (r, race.progress.clone(), race.clock)
+            })
+            .collect();
+        for (k, (r, p, clock)) in progress.iter().enumerate() {
+            if p.lap == 0 || *clock - p.lap_start > just {
+                continue;
+            }
+            let passed = progress[k + 1..]
+                .iter()
+                .find(|(_, q, _)| q.lap == p.lap && p.lap_start - q.lap_start > well_before);
+            assert!(
+                passed.is_none(),
+                "racer {r} leads {:?} {} s after its crossing",
+                passed.map(|(q, ..)| q),
+                (*clock - p.lap_start).to_f32()
+            );
+        }
+    }
+}
+
 /// `CRASH` turns hits off on every car and back on; `HOLIGAN` wrecks every car,
 /// `GARAG` mends it.
 #[test]

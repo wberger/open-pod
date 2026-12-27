@@ -23,6 +23,8 @@ const HEIGHT_FACTOR: u32 = 2;
 const CHECK_DISTANCE: Fixed = Fixed::from_raw(655_359);
 /// The grid is searched among points this close to the line.
 const START_DISTANCE: Fixed = Fixed::from_int(500);
+/// A place this close before the line is moved past it when the car crosses it.
+const LINE_REACH: Fixed = Fixed::from_int(500);
 
 /// Where a car is on the track graph: an arc and a point on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -328,6 +330,37 @@ impl Graph {
     #[must_use]
     pub fn length(&self) -> Fixed {
         self.source.length
+    }
+
+    /// A place moved past the line, as the game moves a racer's when it crosses the line forward:
+    /// within [`LINE_REACH`] of it, stepped on point by point until past half the lap. Elsewhere
+    /// unchanged.
+    #[must_use]
+    pub fn past_the_line(&self, at: GraphPosition) -> GraphPosition {
+        if self.distance(at) >= LINE_REACH {
+            return at;
+        }
+        let half = Fixed::from_raw(self.length().raw() >> 1);
+        let mut at = at;
+        while self.distance(at) < half {
+            let Some(next) = self.step_on(at) else {
+                break;
+            };
+            at = next;
+        }
+        at
+    }
+
+    /// The next point: on the arc, or the first arc leaving its end at its first point.
+    fn step_on(&self, at: GraphPosition) -> Option<GraphPosition> {
+        if at.index + 1 < self.arc_points(at.arc).len() {
+            return Some(GraphPosition {
+                arc: at.arc,
+                index: at.index + 1,
+            });
+        }
+        let &arc = self.outgoing(self.arcs[at.arc].child).first()?;
+        Some(GraphPosition { arc, index: 0 })
     }
 
     /// An arc's reference points that have a lap distance.

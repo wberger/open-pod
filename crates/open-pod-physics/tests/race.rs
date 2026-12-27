@@ -5,7 +5,7 @@
 use open_pod_data::{DirSource, GameData, locate_data_dir};
 use open_pod_formats::AssetVariant;
 use open_pod_formats::track::Track;
-use open_pod_math::FixedVec3;
+use open_pod_math::{Fixed, FixedVec3};
 use open_pod_physics::{
     Action, BeaconCrossing, Car, CollisionWorld, CrossingDirection, Difficulty, Input, Race,
     RaceMessage, Racer, RacerKind, RunKind, Script, ScriptState, Scripting, Setup, TICK_DT, Timing,
@@ -250,4 +250,21 @@ fn the_lap_line_counts_forward_only() {
     };
     assert!(crossed(CrossingDirection::Forward));
     assert!(!crossed(CrossingDirection::Backward));
+}
+
+/// A place on the grid, just before the line, moves past it to the next lap's start; a place
+/// past it stays.
+#[test]
+fn a_place_before_the_line_moves_past_it() {
+    let Some((car, world, _)) = start() else {
+        return;
+    };
+    let graph = world.graph.as_ref().expect("graph");
+    let half = graph.length() / Fixed::from_int(2);
+
+    let on_grid = car.graph_position.expect("a place");
+    assert!(graph.distance(on_grid) < Fixed::from_int(500));
+    let past = graph.past_the_line(on_grid);
+    assert!(graph.distance(past) >= half);
+    assert_eq!(graph.past_the_line(past), past);
 }

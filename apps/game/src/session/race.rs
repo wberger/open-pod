@@ -313,22 +313,35 @@ impl Session {
     /// A racer's place on the track graph as the ranking reads it, and where it was checked. A
     /// computer driver at the wheel, a human's too, keeps its own, as the original's single place,
     /// looked at every tick: the car's lags behind (`Graph::follow` at the wrong-way checks).
+    ///
+    /// In a counted lap's first sector the place counts as past the line, as the game moves it
+    /// there at the crossing. The nearest point may still lie before the line, at the lap's end:
+    /// read as it is, the racer would lead those that crossed long before.
     pub(super) fn graph_seen(&self, racer: usize) -> Option<GraphSeen> {
         let car = &self.cars[racer];
         let driver = match self.seat(racer) {
             Seat::Rival(k) => self.rivals.get(k).map(|rival| &rival.driver),
             Seat::Human(k) => self.humans[k].pilot.as_ref(),
         };
-        match driver {
-            Some(driver) => Some(GraphSeen {
+        let mut seen = match driver {
+            Some(driver) => GraphSeen {
                 place: driver.graph_position()?,
                 checked_at: car.pos,
-            }),
-            None => Some(GraphSeen {
+            },
+            None => GraphSeen {
                 place: car.graph_position?,
                 checked_at: car.graph_checked_at(),
-            }),
+            },
+        };
+
+        let over_the_line = self.race_of(racer).is_some_and(|race| {
+            let p = &race.progress;
+            p.lap > 0 && p.sector == 0 && p.finish_time.is_none()
+        });
+        if over_the_line && let Some(graph) = &self.world.graph {
+            seen.place = graph.past_the_line(seen.place);
         }
+        Some(seen)
     }
 
     /// What the race announced to a human since the last call: for the HUD's messages.
