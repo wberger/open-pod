@@ -5,10 +5,10 @@
 //! style's preview.
 //!
 //! ```text
-//!  Graphics (70)
+//!  Graphics (70)                   (after a restart)
 //!  Mode        [−] Windowed   [+]  ┌──────────┐
 //!  Resolution  [−] 1280 x 800 [+]  │ preview  │
-//!  …           (7 rows)            └──────────┘
+//!  …           (8 rows)            └──────────┘
 //!                                   [BACK] [OK]
 //!  BACK, Escape: changes dropped    OK: kept in the settings, which the game applies and saves
 //! ```
@@ -20,8 +20,8 @@ use open_pod_formats::menu::{
 use crate::front_end::FrontEnd;
 use crate::function::Function;
 use crate::graphics_settings::{
-    AssetGroups, CarView, FrameRate, GraphicsSettings, Resolution, Style, VSync, WindowMode,
-    resolutions,
+    Antialiasing, AssetGroups, CarView, FrameRate, GraphicsSettings, Resolution, Style, VSync,
+    WindowMode, resolutions,
 };
 
 use crate::graphics_texts::{self, Words};
@@ -205,9 +205,9 @@ const LABEL_X: [i32; 2] = [20, 120];
 const LESS_X: [i32; 2] = [122, 177];
 const VALUE_X: [i32; 2] = [181, 301];
 const MORE_X: [i32; 2] = [305, 360];
-/// The rows, from here, this far apart.
+/// The rows, from here, this far apart: the last ends above BACK and OK.
 const ROWS_TOP: i32 = 90;
-const ROW_STEP: i32 = 44;
+const ROW_STEP: i32 = 40;
 /// The style's preview, right of the rows, 4:3.
 pub(crate) const PREVIEW: Frame = Frame {
     top: 149,
@@ -254,6 +254,7 @@ pub enum ModelKind {
 enum Row {
     Mode,
     Resolution,
+    Antialiasing,
     VSync,
     FrameRate,
     Style,
@@ -261,9 +262,10 @@ enum Row {
     Cars,
 }
 
-const ROWS: [Row; 7] = [
+const ROWS: [Row; 8] = [
     Row::Mode,
     Row::Resolution,
+    Row::Antialiasing,
     Row::VSync,
     Row::FrameRate,
     Row::Style,
@@ -293,6 +295,8 @@ pub(crate) struct GraphicsScreen {
     monitor: Resolution,
     /// The asset groups, which decide the styles.
     assets: AssetGroups,
+    /// The window's, chosen when it opened: another waits for a restart.
+    window_antialiasing: Antialiasing,
 }
 
 /// A common monitor, until the game tells.
@@ -305,6 +309,7 @@ impl Default for GraphicsScreen {
             split: Split::default(),
             monitor: DEFAULT_MONITOR,
             assets: AssetGroups::default(),
+            window_antialiasing: Antialiasing::default(),
         }
     }
 }
@@ -505,6 +510,13 @@ impl FrontEnd {
         self
     }
 
+    /// The antialiasing the window opened with.
+    #[must_use]
+    pub fn with_window_antialiasing(mut self, antialiasing: Antialiasing) -> Self {
+        self.graphics.window_antialiasing = antialiasing;
+        self
+    }
+
     /// The asset groups found: the style offered, and the setting fitted to them.
     #[must_use]
     pub fn with_assets(mut self, assets: AssetGroups) -> Self {
@@ -559,6 +571,9 @@ impl FrontEnd {
                 let sizes = resolutions(screen.monitor);
                 editing.resolution = stepped(&sizes, editing.resolution, step);
             }
+            Row::Antialiasing => {
+                editing.antialiasing = stepped(&Antialiasing::ALL, editing.antialiasing, step);
+            }
             Row::VSync => editing.vsync = stepped(&[VSync::On, VSync::Off], editing.vsync, step),
             Row::FrameRate => {
                 editing.frame_rate = stepped(&FrameRate::ALL, editing.frame_rate, step);
@@ -590,6 +605,10 @@ impl FrontEnd {
                     (graphics_texts::resolution(editing.resolution), Change::Free)
                 }
             },
+            Row::Antialiasing => (
+                words.antialiasing(editing.antialiasing).to_owned(),
+                Change::Free,
+            ),
             Row::VSync => (words.vsync(editing.vsync).to_owned(), Change::Free),
             Row::FrameRate => (
                 graphics_texts::frame_rate(editing.frame_rate, words),
@@ -667,7 +686,31 @@ impl FrontEnd {
         let words = graphics_texts::words(self.settings.language);
         let mut texts = self.heading(words.graphics);
         texts.extend(self.style_captions(words));
+        let screen = &self.graphics;
+        if screen.editing.antialiasing != screen.window_antialiasing {
+            texts.push(self.restart_hint(words));
+        }
         (plates, texts)
+    }
+
+    /// That the antialiasing waits for a restart: right of the heading, ending with the
+    /// preview, its foot on the heading's.
+    fn restart_hint(&self, words: &Words) -> TextDraw {
+        let text = words.restart;
+        let (width, _) = self
+            .fonts
+            .get(CAPTION_FONT)
+            .measure(text.as_bytes(), TextSize::Half);
+        let (_, heading_height) =
+            (self.fonts.get(HEADING_FONT)).measure(words.graphics.as_bytes(), TextSize::Full);
+        let (top, bottom) = HEADING_BAND;
+        TextDraw {
+            font: CAPTION_FONT,
+            size: TextSize::Half,
+            x: PREVIEW.right - width,
+            y: top + (bottom - top - heading_height) / 2 + heading_height,
+            text: text.to_owned(),
+        }
     }
 
     /// The previewed style's captions: its look above the preview, its assets below.
@@ -729,11 +772,12 @@ const fn row_word(row: Row, words: &Words) -> &'static str {
     words.rows[match row {
         Row::Mode => 0,
         Row::Resolution => 1,
-        Row::VSync => 2,
-        Row::FrameRate => 3,
-        Row::Style => 4,
-        Row::Split => 5,
-        Row::Cars => 6,
+        Row::Antialiasing => 2,
+        Row::VSync => 3,
+        Row::FrameRate => 4,
+        Row::Style => 5,
+        Row::Split => 6,
+        Row::Cars => 7,
     }]
 }
 
@@ -764,9 +808,11 @@ mod tests {
     use crate::navigation::tests::{click, front_end};
 
     /// The rows: the look's after the display's.
-    const STYLE: usize = 4;
-    const SPLIT: usize = 5;
-    const CARS: usize = 6;
+    const ANTIALIASING: usize = 2;
+    const FRAME_RATE: usize = 4;
+    const STYLE: usize = 5;
+    const SPLIT: usize = 6;
+    const CARS: usize = 7;
     const BACK_OPTION: usize = ROWS.len() * PER_ROW;
     const OK_OPTION: usize = BACK_OPTION + 1;
 
@@ -797,15 +843,77 @@ mod tests {
         assert_eq!(value(&fe, 0), "Borderless");
         assert_eq!(value(&fe, 1), "1920 x 1080");
         assert_eq!(fe.option(PER_ROW + LESS_OPTION).state, OptionState::Hidden);
-        click(&mut fe, 3 * PER_ROW + LESS_OPTION);
-        assert_eq!(value(&fe, 3), "Unlimited");
-        click(&mut fe, 3 * PER_ROW + LESS_OPTION);
-        assert_eq!(value(&fe, 3), "240 Hz");
+        click(&mut fe, FRAME_RATE * PER_ROW + LESS_OPTION);
+        assert_eq!(value(&fe, FRAME_RATE), "Unlimited");
+        click(&mut fe, FRAME_RATE * PER_ROW + LESS_OPTION);
+        assert_eq!(value(&fe, FRAME_RATE), "240 Hz");
         click(&mut fe, OK_OPTION);
         assert_eq!(fe.menu_id(), MenuId::Options);
         let graphics = fe.settings().graphics;
         assert_eq!(graphics.window, WindowMode::Borderless);
         assert_eq!(graphics.frame_rate, FrameRate::Hz240);
+    }
+
+    /// MSAA 4× first; + steps to off, OK keeps it.
+    #[test]
+    fn the_antialiasing_changes() {
+        let Some(mut fe) = front_end() else {
+            return;
+        };
+        open(&mut fe);
+        assert_eq!(value(&fe, ANTIALIASING), "MSAA 4x");
+        click(&mut fe, ANTIALIASING * PER_ROW + MORE_OPTION);
+        assert_eq!(value(&fe, ANTIALIASING), "Off");
+        click(&mut fe, OK_OPTION);
+        assert_eq!(fe.settings().graphics.antialiasing, Antialiasing::Off);
+    }
+
+    /// The restart's hint shows while the antialiasing differs from the window's.
+    #[test]
+    fn a_new_antialiasing_waits_for_a_restart() {
+        let Some(fe) = front_end() else {
+            return;
+        };
+        let mut fe = fe.with_window_antialiasing(Antialiasing::Msaa4);
+        let hint = graphics_texts::words(fe.settings.language).restart;
+        let shown = |fe: &mut FrontEnd| fe.frame().texts.iter().any(|t| t.text == hint);
+        open(&mut fe);
+        assert!(!shown(&mut fe));
+        click(&mut fe, ANTIALIASING * PER_ROW + MORE_OPTION);
+        assert!(shown(&mut fe));
+        click(&mut fe, ANTIALIASING * PER_ROW + MORE_OPTION);
+        assert!(!shown(&mut fe));
+    }
+
+    /// The hint, in every language, fits between the heading and the preview's right edge.
+    #[test]
+    fn the_restart_hint_fits_right_of_the_heading() {
+        let Some(fe) = front_end() else {
+            return;
+        };
+        for language in open_pod_data::Language::ALL {
+            let words = graphics_texts::words(language);
+            let heading = fe.heading(words.graphics);
+            let last = heading.last().unwrap();
+            let (width, _) = fe
+                .fonts
+                .get(HEADING_FONT)
+                .measure(last.text.as_bytes(), TextSize::Full);
+            let hint = fe.restart_hint(words);
+            let (hint_width, _) = fe
+                .fonts
+                .get(CAPTION_FONT)
+                .measure(hint.text.as_bytes(), TextSize::Half);
+            assert!(hint.x > last.x + width, "{}", hint.text);
+            assert!(hint.x + hint_width <= PREVIEW.right, "{}", hint.text);
+        }
+    }
+
+    /// The last row ends above BACK and OK.
+    #[test]
+    fn the_rows_fit_above_back_and_ok() {
+        let last = ROWS_TOP + (ROWS.len() as i32 - 1) * ROW_STEP + ROW_HEIGHT;
+        assert!(last < BACK_FRAME.top.min(OK_FRAME.top), "{last}");
     }
 
     /// The heading as the connection screen's: the track menu's title's size, at ¾ of the

@@ -7,9 +7,10 @@
 //!  borderless: the monitor's size      exclusive: the window resized, then fullscreen
 //! ```
 
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use open_pod_menu::{GraphicsSettings, Resolution, VSync, WindowMode};
+use open_pod_menu::{Antialiasing, GraphicsSettings, Resolution, VSync, WindowMode};
 use open_pod_physics::FrameSnap;
 use raylib::prelude::*;
 
@@ -290,6 +291,19 @@ mod glfw {
 }
 
 /// The monitor the window is on, in pixels.
+/// The antialiasing the window opened with: fixed for its life.
+static WINDOW_ANTIALIASING: OnceLock<Antialiasing> = OnceLock::new();
+
+/// Notes the antialiasing the window opens with.
+pub(crate) fn open_with(antialiasing: Antialiasing) {
+    WINDOW_ANTIALIASING.get_or_init(|| antialiasing);
+}
+
+/// The antialiasing the window opened with.
+pub(crate) fn window_antialiasing() -> Antialiasing {
+    WINDOW_ANTIALIASING.get().copied().unwrap_or_default()
+}
+
 pub(crate) fn monitor() -> Resolution {
     let monitor = get_current_monitor();
     Resolution::new(

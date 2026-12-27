@@ -235,6 +235,7 @@ impl Menus {
         let assets = asset_groups(data, &catalog);
         let mut front_end = FrontEnd::new(&menus, fonts, catalog, settings.clone(), start)
             .with_monitor(crate::display::monitor())
+            .with_window_antialiasing(crate::display::window_antialiasing())
             .with_assets(assets);
         if let Some(menu) = cli.menu {
             front_end.open(MenuId::from(menu));

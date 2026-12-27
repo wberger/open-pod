@@ -60,7 +60,7 @@ use open_pod_data::{
 };
 use open_pod_formats::car::CarSettings;
 use open_pod_menu::CarFinish;
-use open_pod_menu::{GhostChoice, Outcome, RaceResults, Split};
+use open_pod_menu::{Antialiasing, GhostChoice, Outcome, RaceResults, Split};
 use open_pod_physics::{DamageMode, Difficulty, Gearbox, RunKind};
 use raylib::prelude::*;
 
@@ -304,13 +304,23 @@ fn main() -> Result<()> {
     let saves = locate_save_dir(cli.save_dir.as_deref());
     let found = found_data_dir(&cli, saves.as_deref())?;
 
+    // MSAA is the window's, chosen as it opens: a change in the settings waits for a restart.
+    let antialiasing = saves
+        .as_deref()
+        .and_then(|saves| std::fs::read_to_string(saves.join(SETTINGS_FILE)).ok())
+        .map_or_else(Antialiasing::default, |text| {
+            open_pod_menu::antialiasing_in_settings(&text)
+        });
     let mut builder = raylib::init();
     builder
         .size(WIDTH as i32, HEIGHT as i32)
         .title("open-pod")
         .resizable()
-        .msaa_4x()
         .log_level(TraceLogLevel::LOG_WARNING);
+    if antialiasing == Antialiasing::Msaa4 {
+        builder.msaa_4x();
+    }
+    crate::display::open_with(antialiasing);
     let (mut rl, thread) = builder.build();
     // Escape is the menus' and the race's, not the window's.
     rl.set_exit_key(None);

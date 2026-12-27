@@ -33,6 +33,7 @@
 //! frame_rate = 60          # 120, 240; 0 for no limit
 //! style = "optimized"
 //! cars = "portrait"
+//! antialiasing = "msaa4"   # or "off"; from the next start
 //! ```
 //!
 //! A value left out keeps the one the file is read over.
@@ -47,7 +48,7 @@ use crate::choice::{
     ChampionshipSaves, Dolby, Intro, MAX_VOLUME, MirrorUnlocks, Settings, SoundSettings, Stereo,
 };
 use crate::graphics_settings::{
-    CarView, FrameRate, GraphicsSettings, Resolution, Style, VSync, WindowMode,
+    Antialiasing, CarView, FrameRate, GraphicsSettings, Resolution, Style, VSync, WindowMode,
 };
 
 use crate::multi_player::LAN_PORTS;
@@ -95,6 +96,7 @@ struct GraphicsFile {
     frame_rate: Option<u32>,
     style: Option<StyleFile>,
     cars: Option<CarViewFile>,
+    antialiasing: Option<AntialiasingFile>,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -125,6 +127,13 @@ enum StyleFile {
 enum CarViewFile {
     Portrait,
     Model,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AntialiasingFile {
+    Off,
+    Msaa4,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -213,12 +222,33 @@ struct DataOnly {
     data: Option<String>,
 }
 
+/// Only the antialiasing, read before the window opens.
+#[derive(Deserialize)]
+struct AntialiasingOnly {
+    graphics: Option<AntialiasingGraphics>,
+}
+
+#[derive(Deserialize)]
+struct AntialiasingGraphics {
+    antialiasing: Option<AntialiasingFile>,
+}
+
 /// The `DATA` folder a settings file keeps; `None` without one, or if the file is broken.
 pub fn data_dir_in_settings(text: &str) -> Option<PathBuf> {
     toml::from_str::<DataOnly>(text)
         .ok()?
         .data
         .map(PathBuf::from)
+}
+
+/// The antialiasing a settings file keeps; the default without one, or if the file is broken.
+#[must_use]
+pub fn antialiasing_in_settings(text: &str) -> Antialiasing {
+    toml::from_str::<AntialiasingOnly>(text)
+        .ok()
+        .and_then(|file| file.graphics?.antialiasing)
+        .map(Antialiasing::from)
+        .unwrap_or_default()
 }
 
 impl Settings {
@@ -369,6 +399,9 @@ impl GraphicsSettings {
         if let Some(cars) = file.cars {
             self.cars = cars.into();
         }
+        if let Some(antialiasing) = file.antialiasing {
+            self.antialiasing = antialiasing.into();
+        }
         self
     }
 
@@ -381,6 +414,7 @@ impl GraphicsSettings {
             frame_rate: Some(self.frame_rate.hz()),
             style: Some(self.style.into()),
             cars: Some(self.cars.into()),
+            antialiasing: Some(self.antialiasing.into()),
         }
     }
 }
@@ -440,6 +474,7 @@ file_enum!(WindowFile, WindowMode, Windowed, Borderless, Exclusive);
 file_enum!(VSyncFile, VSync, On, Off);
 file_enum!(StyleFile, Style, Software, Voodoo, Optimized);
 file_enum!(CarViewFile, CarView, Portrait, Model);
+file_enum!(AntialiasingFile, Antialiasing, Off, Msaa4);
 
 #[cfg(test)]
 mod tests {
@@ -495,6 +530,7 @@ mod tests {
                 frame_rate: FrameRate::Unlimited,
                 style: Style::Software,
                 cars: CarView::Model,
+                antialiasing: Antialiasing::Off,
             },
             mirrors: MirrorUnlocks::NONE
                 .with(Difficulty::Easy)
@@ -518,6 +554,35 @@ mod tests {
 
         assert_eq!(data_dir_in_settings(&defaults().to_toml()), None);
         assert_eq!(data_dir_in_settings("data = 3"), None);
+    }
+
+    /// MSAA 4× unless the file says otherwise, as for files from before the option.
+    #[test]
+    fn antialiasing_is_msaa_by_default() {
+        assert_eq!(defaults().graphics.antialiasing, Antialiasing::Msaa4);
+        let read = defaults()
+            .with_toml("[graphics]\nantialiasing = \"off\"\n")
+            .unwrap();
+        assert_eq!(read.graphics.antialiasing, Antialiasing::Off);
+    }
+
+    /// The window's antialiasing is read before the window opens: the default where the file
+    /// has none or is broken.
+    #[test]
+    fn the_antialiasing_is_read_alone() {
+        let mut settings = defaults();
+        settings.graphics.antialiasing = Antialiasing::Off;
+        assert_eq!(
+            antialiasing_in_settings(&settings.to_toml()),
+            Antialiasing::Off
+        );
+
+        assert_eq!(
+            antialiasing_in_settings(&defaults().to_toml()),
+            Antialiasing::Msaa4
+        );
+        assert_eq!(antialiasing_in_settings(""), Antialiasing::Msaa4);
+        assert_eq!(antialiasing_in_settings("[graphics"), Antialiasing::Msaa4);
     }
 
     #[test]

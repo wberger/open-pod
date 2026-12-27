@@ -4,7 +4,7 @@
 
 use open_pod_data::Language;
 
-use crate::graphics_settings::{CarView, FrameRate, Style, VSync, WindowMode};
+use crate::graphics_settings::{Antialiasing, CarView, FrameRate, Style, VSync, WindowMode};
 
 use crate::{Resolution, Split};
 
@@ -14,8 +14,8 @@ pub(crate) struct Words {
     pub(crate) graphics: &'static str,
     /// The connection screen's title (menu 53): main menu's button's words (image 280).
     pub(crate) multi_player: &'static str,
-    /// The rows: mode, resolution, V-Sync, FPS limit, style, split, car choice.
-    pub(crate) rows: [&'static str; 7],
+    /// The rows: mode, resolution, antialiasing, V-Sync, FPS limit, style, split, car choice.
+    pub(crate) rows: [&'static str; 8],
     /// Windowed, borderless, exclusive.
     pub(crate) windows: [&'static str; 3],
     /// On, off.
@@ -30,6 +30,8 @@ pub(crate) struct Words {
     pub(crate) splits: [&'static str; 2],
     /// Portraits, models.
     pub(crate) cars: [&'static str; 2],
+    /// A new antialiasing waits for the next start.
+    pub(crate) restart: &'static str,
 }
 
 const ENGLISH: Words = Words {
@@ -38,6 +40,7 @@ const ENGLISH: Words = Words {
     rows: [
         "Mode",
         "Resolution",
+        "Antialiasing",
         "V-Sync",
         "FPS Limit",
         "Style",
@@ -58,6 +61,7 @@ const ENGLISH: Words = Words {
     ],
     splits: ["Horizontal", "Vertical"],
     cars: ["Portraits", "3D models"],
+    restart: "Takes effect after a restart",
 };
 
 const FRENCH: Words = Words {
@@ -66,6 +70,7 @@ const FRENCH: Words = Words {
     rows: [
         "Mode",
         "Resolution",
+        "Anticrenelage",
         "Synchro V",
         "Limite FPS",
         "Style",
@@ -83,6 +88,7 @@ const FRENCH: Words = Words {
     ],
     splits: ["Horizontal", "Vertical"],
     cars: ["Portraits", "Modeles 3D"],
+    restart: "Actif au prochain demarrage",
 };
 
 const GERMAN: Words = Words {
@@ -91,6 +97,7 @@ const GERMAN: Words = Words {
     rows: [
         "Modus",
         "Aufloesung",
+        "Antialiasing",
         "V-Sync",
         "FPS-Limit",
         "Stil",
@@ -114,6 +121,7 @@ const GERMAN: Words = Words {
     ],
     splits: ["Horizontal", "Vertikal"],
     cars: ["Bilder", "3D Modelle"],
+    restart: "Wirkt nach einem Neustart",
 };
 
 const SPANISH: Words = Words {
@@ -122,6 +130,7 @@ const SPANISH: Words = Words {
     rows: [
         "Modo",
         "Resolucion",
+        "Suavizado",
         "V-Sync",
         "Limite FPS",
         "Estilo",
@@ -145,6 +154,7 @@ const SPANISH: Words = Words {
     ],
     splits: ["Horizontal", "Vertical"],
     cars: ["Imagenes", "Modelos 3D"],
+    restart: "Activo tras reiniciar",
 };
 
 const ITALIAN: Words = Words {
@@ -153,6 +163,7 @@ const ITALIAN: Words = Words {
     rows: [
         "Modalita",
         "Risoluzione",
+        "Antialiasing",
         "V-Sync",
         "Limite FPS",
         "Stile",
@@ -176,6 +187,7 @@ const ITALIAN: Words = Words {
     ],
     splits: ["Orizzontale", "Verticale"],
     cars: ["Immagini", "Modelli 3D"],
+    restart: "Attivo al prossimo avvio",
 };
 
 /// The words in `language`.
@@ -203,6 +215,14 @@ impl Words {
             VSync::On => 0,
             VSync::Off => 1,
         }]
+    }
+
+    /// Off in the language; MSAA by its name.
+    pub(crate) const fn antialiasing(&self, antialiasing: Antialiasing) -> &'static str {
+        match antialiasing {
+            Antialiasing::Off => self.switch[1],
+            Antialiasing::Msaa4 => "MSAA 4x",
+        }
     }
 
     pub(crate) const fn style(&self, style: Style) -> &'static str {

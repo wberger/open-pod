@@ -71,8 +71,8 @@ pub use front_end::{Action, FrontEnd, MenuInput};
 pub use ghost_menu::GhostTransfer;
 pub use graphics::{BORROWED_IMAGES, ModelKind, ModelView};
 pub use graphics_settings::{
-    AssetGroups, Assets, CarView, FrameRate, GraphicsSettings, Resolution, Style, VSync,
-    WindowMode, resolutions,
+    Antialiasing, AssetGroups, Assets, CarView, FrameRate, GraphicsSettings, Resolution, Style,
+    VSync, WindowMode, resolutions,
 };
 pub use loading::{LOADING_SCREEN, LoadingBar, loading_frame};
 pub use menu_id::MenuId;
@@ -86,5 +86,5 @@ pub use results::{
     SecondResult,
 };
 pub use sessions::{NetNotice, NetRequest, Role, SessionRow, Transport};
-pub use settings_file::{SettingsError, data_dir_in_settings};
+pub use settings_file::{SettingsError, antialiasing_in_settings, data_dir_in_settings};
 pub use track_info::{TrackInfoTexts, TrackRecordsRequest};
