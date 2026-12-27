@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The graphics options' display settings on the window: mode, size, V-Sync, frame limit. The
+//! The graphics options' display settings on the window: mode, size, V-Sync, frame limit, and
+//! for the drawing the render size and antialiasing. The
 //! command line's `--no-vsync` and `--fps` win over them.
 //!
 //! ```text
@@ -7,9 +8,9 @@
 //!  borderless: the monitor's size      exclusive: the window resized, then fullscreen
 //! ```
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
-use open_pod_menu::{GraphicsSettings, Resolution, VSync, WindowMode};
+use open_pod_menu::{Antialiasing, GraphicsSettings, Resolution, VSync, WindowMode};
 use open_pod_physics::FrameSnap;
 use raylib::prelude::*;
 
@@ -27,6 +28,19 @@ const OFF_THE_REFRESH: u64 = 0;
 /// the window. Borderless takes the resolution option, scaled up to the monitor.
 static RENDER_SIZE: AtomicU64 = AtomicU64::new(WINDOW_SIZE);
 const WINDOW_SIZE: u64 = 0;
+
+/// The antialiasing the race is drawn with, as its [`Antialiasing`]'s place in `ALL`.
+static ANTIALIASING: AtomicU8 = AtomicU8::new(0);
+
+/// The antialiasing the race is drawn with.
+pub(crate) fn antialiasing() -> open_pod_render::Antialiasing {
+    let index = usize::from(ANTIALIASING.load(Ordering::Relaxed));
+    match Antialiasing::ALL.get(index).copied().unwrap_or_default() {
+        Antialiasing::Off => open_pod_render::Antialiasing::Off,
+        Antialiasing::Fxaa => open_pod_render::Antialiasing::Fxaa,
+        Antialiasing::Msaa4 => open_pod_render::Antialiasing::Msaa4,
+    }
+}
 
 /// The size the race is drawn in, for a `window` of this size.
 pub(crate) fn render_size(window: (i32, i32)) -> (i32, i32) {
@@ -156,6 +170,10 @@ impl Display {
             WindowMode::Windowed | WindowMode::Exclusive => WINDOW_SIZE,
         };
         RENDER_SIZE.store(render_size, Ordering::Relaxed);
+        let antialiasing = Antialiasing::ALL
+            .iter()
+            .position(|&a| a == settings.antialiasing);
+        ANTIALIASING.store(antialiasing.unwrap_or(0) as u8, Ordering::Relaxed);
 
         let hint = WindowState::default().set_vsync_hint(true);
         let vsync = self.vsync.unwrap_or(settings.vsync);

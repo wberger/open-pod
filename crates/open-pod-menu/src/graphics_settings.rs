@@ -192,6 +192,23 @@ pub enum CarView {
     Model,
 }
 
+/// How the 3-D pictures' edges are smoothed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Antialiasing {
+    /// Hard edges, as the original's.
+    Off,
+    /// Fast approximate antialiasing: the finished picture's edges blended, cheap on any GPU.
+    #[default]
+    Fxaa,
+    /// Multisampling, 4 samples a pixel: the finest, and the dearest.
+    Msaa4,
+}
+
+impl Antialiasing {
+    /// Every mode, in the cycle's order.
+    pub const ALL: [Self; 3] = [Self::Off, Self::Fxaa, Self::Msaa4];
+}
+
 /// The graphics options.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GraphicsSettings {
@@ -207,6 +224,8 @@ pub struct GraphicsSettings {
     pub style: Style,
     /// The car choice's image.
     pub cars: CarView,
+    /// The 3-D pictures' edges.
+    pub antialiasing: Antialiasing,
 }
 
 impl GraphicsSettings {
@@ -238,6 +257,7 @@ impl Default for GraphicsSettings {
             frame_rate: FrameRate::default(),
             style: Style::default(),
             cars: CarView::default(),
+            antialiasing: Antialiasing::default(),
         }
     }
 }

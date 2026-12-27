@@ -71,8 +71,8 @@ pub use front_end::{Action, FrontEnd, MenuInput};
 pub use ghost_menu::GhostTransfer;
 pub use graphics::{BORROWED_IMAGES, ModelKind, ModelView};
 pub use graphics_settings::{
-    AssetGroups, Assets, CarView, FrameRate, GraphicsSettings, Resolution, Style, VSync,
-    WindowMode, resolutions,
+    Antialiasing, AssetGroups, Assets, CarView, FrameRate, GraphicsSettings, Resolution, Style,
+    VSync, WindowMode, resolutions,
 };
 pub use loading::{LOADING_SCREEN, LoadingBar, loading_frame};
 pub use menu_id::MenuId;

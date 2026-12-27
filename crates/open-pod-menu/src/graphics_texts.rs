@@ -4,7 +4,7 @@
 
 use open_pod_data::Language;
 
-use crate::graphics_settings::{CarView, FrameRate, Style, VSync, WindowMode};
+use crate::graphics_settings::{Antialiasing, CarView, FrameRate, Style, VSync, WindowMode};
 
 use crate::{Resolution, Split};
 
@@ -14,8 +14,8 @@ pub(crate) struct Words {
     pub(crate) graphics: &'static str,
     /// The connection screen's title (menu 53): main menu's button's words (image 280).
     pub(crate) multi_player: &'static str,
-    /// The rows: mode, resolution, V-Sync, FPS limit, style, split, car choice.
-    pub(crate) rows: [&'static str; 7],
+    /// The rows: mode, resolution, antialiasing, V-Sync, FPS limit, style, split, car choice.
+    pub(crate) rows: [&'static str; 8],
     /// Windowed, borderless, exclusive.
     pub(crate) windows: [&'static str; 3],
     /// On, off.
@@ -38,6 +38,7 @@ const ENGLISH: Words = Words {
     rows: [
         "Mode",
         "Resolution",
+        "Antialiasing",
         "V-Sync",
         "FPS Limit",
         "Style",
@@ -66,6 +67,7 @@ const FRENCH: Words = Words {
     rows: [
         "Mode",
         "Resolution",
+        "Anticrenelage",
         "Synchro V",
         "Limite FPS",
         "Style",
@@ -91,6 +93,7 @@ const GERMAN: Words = Words {
     rows: [
         "Modus",
         "Aufloesung",
+        "Antialiasing",
         "V-Sync",
         "FPS-Limit",
         "Stil",
@@ -122,6 +125,7 @@ const SPANISH: Words = Words {
     rows: [
         "Modo",
         "Resolucion",
+        "Suavizado",
         "V-Sync",
         "Limite FPS",
         "Estilo",
@@ -153,6 +157,7 @@ const ITALIAN: Words = Words {
     rows: [
         "Modalita",
         "Risoluzione",
+        "Antialiasing",
         "V-Sync",
         "Limite FPS",
         "Stile",
@@ -203,6 +208,15 @@ impl Words {
             VSync::On => 0,
             VSync::Off => 1,
         }]
+    }
+
+    /// Off in the language; the methods' names as they are known.
+    pub(crate) const fn antialiasing(&self, antialiasing: Antialiasing) -> &'static str {
+        match antialiasing {
+            Antialiasing::Off => self.switch[1],
+            Antialiasing::Fxaa => "FXAA",
+            Antialiasing::Msaa4 => "MSAA 4x",
+        }
     }
 
     pub(crate) const fn style(&self, style: Style) -> &'static str {

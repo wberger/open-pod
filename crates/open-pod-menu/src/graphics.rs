@@ -8,7 +8,7 @@
 //!  Graphics (70)
 //!  Mode        [−] Windowed   [+]  ┌──────────┐
 //!  Resolution  [−] 1280 x 800 [+]  │ preview  │
-//!  …           (7 rows)            └──────────┘
+//!  …           (8 rows)            └──────────┘
 //!                                   [BACK] [OK]
 //!  BACK, Escape: changes dropped    OK: kept in the settings, which the game applies and saves
 //! ```
@@ -20,8 +20,8 @@ use open_pod_formats::menu::{
 use crate::front_end::FrontEnd;
 use crate::function::Function;
 use crate::graphics_settings::{
-    AssetGroups, CarView, FrameRate, GraphicsSettings, Resolution, Style, VSync, WindowMode,
-    resolutions,
+    Antialiasing, AssetGroups, CarView, FrameRate, GraphicsSettings, Resolution, Style, VSync,
+    WindowMode, resolutions,
 };
 
 use crate::graphics_texts::{self, Words};
@@ -205,9 +205,9 @@ const LABEL_X: [i32; 2] = [20, 120];
 const LESS_X: [i32; 2] = [122, 177];
 const VALUE_X: [i32; 2] = [181, 301];
 const MORE_X: [i32; 2] = [305, 360];
-/// The rows, from here, this far apart.
+/// The rows, from here, this far apart: the last ends above BACK and OK.
 const ROWS_TOP: i32 = 90;
-const ROW_STEP: i32 = 44;
+const ROW_STEP: i32 = 40;
 /// The style's preview, right of the rows, 4:3.
 pub(crate) const PREVIEW: Frame = Frame {
     top: 149,
@@ -254,6 +254,7 @@ pub enum ModelKind {
 enum Row {
     Mode,
     Resolution,
+    Antialiasing,
     VSync,
     FrameRate,
     Style,
@@ -261,9 +262,10 @@ enum Row {
     Cars,
 }
 
-const ROWS: [Row; 7] = [
+const ROWS: [Row; 8] = [
     Row::Mode,
     Row::Resolution,
+    Row::Antialiasing,
     Row::VSync,
     Row::FrameRate,
     Row::Style,
@@ -559,6 +561,9 @@ impl FrontEnd {
                 let sizes = resolutions(screen.monitor);
                 editing.resolution = stepped(&sizes, editing.resolution, step);
             }
+            Row::Antialiasing => {
+                editing.antialiasing = stepped(&Antialiasing::ALL, editing.antialiasing, step);
+            }
             Row::VSync => editing.vsync = stepped(&[VSync::On, VSync::Off], editing.vsync, step),
             Row::FrameRate => {
                 editing.frame_rate = stepped(&FrameRate::ALL, editing.frame_rate, step);
@@ -583,6 +588,10 @@ impl FrontEnd {
             Row::Mode => (words.window(editing.window).to_owned(), Change::Free),
             // Borderless draws in it, scaled up to the monitor.
             Row::Resolution => (graphics_texts::resolution(editing.resolution), Change::Free),
+            Row::Antialiasing => (
+                words.antialiasing(editing.antialiasing).to_owned(),
+                Change::Free,
+            ),
             Row::VSync => (words.vsync(editing.vsync).to_owned(), Change::Free),
             Row::FrameRate => (
                 graphics_texts::frame_rate(editing.frame_rate, words),
@@ -722,11 +731,12 @@ const fn row_word(row: Row, words: &Words) -> &'static str {
     words.rows[match row {
         Row::Mode => 0,
         Row::Resolution => 1,
-        Row::VSync => 2,
-        Row::FrameRate => 3,
-        Row::Style => 4,
-        Row::Split => 5,
-        Row::Cars => 6,
+        Row::Antialiasing => 2,
+        Row::VSync => 3,
+        Row::FrameRate => 4,
+        Row::Style => 5,
+        Row::Split => 6,
+        Row::Cars => 7,
     }]
 }
 
@@ -757,9 +767,11 @@ mod tests {
     use crate::navigation::tests::{click, front_end};
 
     /// The rows: the look's after the display's.
-    const STYLE: usize = 4;
-    const SPLIT: usize = 5;
-    const CARS: usize = 6;
+    const ANTIALIASING: usize = 2;
+    const FRAME_RATE: usize = 4;
+    const STYLE: usize = 5;
+    const SPLIT: usize = 6;
+    const CARS: usize = 7;
     const BACK_OPTION: usize = ROWS.len() * PER_ROW;
     const OK_OPTION: usize = BACK_OPTION + 1;
 
@@ -796,16 +808,39 @@ mod tests {
         click(&mut fe, PER_ROW + MORE_OPTION);
         let chosen = value(&fe, 1);
         assert_ne!(chosen, "1280 x 800");
-        click(&mut fe, 3 * PER_ROW + LESS_OPTION);
-        assert_eq!(value(&fe, 3), "Unlimited");
-        click(&mut fe, 3 * PER_ROW + LESS_OPTION);
-        assert_eq!(value(&fe, 3), "240 Hz");
+        click(&mut fe, FRAME_RATE * PER_ROW + LESS_OPTION);
+        assert_eq!(value(&fe, FRAME_RATE), "Unlimited");
+        click(&mut fe, FRAME_RATE * PER_ROW + LESS_OPTION);
+        assert_eq!(value(&fe, FRAME_RATE), "240 Hz");
         click(&mut fe, OK_OPTION);
         assert_eq!(fe.menu_id(), MenuId::Options);
         let graphics = fe.settings().graphics;
         assert_eq!(graphics.window, WindowMode::Borderless);
         assert_eq!(graphics_texts::resolution(graphics.resolution), chosen);
         assert_eq!(graphics.frame_rate, FrameRate::Hz240);
+    }
+
+    /// FXAA first; + steps to MSAA 4×, OK keeps it.
+    #[test]
+    fn the_antialiasing_changes() {
+        let Some(mut fe) = front_end() else {
+            return;
+        };
+        open(&mut fe);
+        assert_eq!(value(&fe, ANTIALIASING), "FXAA");
+        click(&mut fe, ANTIALIASING * PER_ROW + MORE_OPTION);
+        assert_eq!(value(&fe, ANTIALIASING), "MSAA 4x");
+        click(&mut fe, ANTIALIASING * PER_ROW + MORE_OPTION);
+        assert_eq!(value(&fe, ANTIALIASING), "Off");
+        click(&mut fe, OK_OPTION);
+        assert_eq!(fe.settings().graphics.antialiasing, Antialiasing::Off);
+    }
+
+    /// The last row ends above BACK and OK.
+    #[test]
+    fn the_rows_fit_above_back_and_ok() {
+        let last = ROWS_TOP + (ROWS.len() as i32 - 1) * ROW_STEP + ROW_HEIGHT;
+        assert!(last < BACK_FRAME.top.min(OK_FRAME.top), "{last}");
     }
 
     /// The heading as the connection screen's: the track menu's title's size, at ¾ of the

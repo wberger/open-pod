@@ -309,7 +309,6 @@ fn main() -> Result<()> {
         .size(WIDTH as i32, HEIGHT as i32)
         .title("open-pod")
         .resizable()
-        .msaa_4x()
         .log_level(TraceLogLevel::LOG_WARNING);
     let (mut rl, thread) = builder.build();
     // Escape is the menus' and the race's, not the window's.

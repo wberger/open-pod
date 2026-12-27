@@ -116,7 +116,7 @@ pub(crate) struct RaceRenderer {
     /// `FOX`'s headlights.
     pub(crate) headlights: Headlights,
     /// The views' picture, copied to the window under the HUD.
-    target: Option<RenderTarget>,
+    target: RenderTarget,
 }
 
 /// One car on screen: its scene, lit by the light shader, and how its parts sit.
@@ -364,7 +364,7 @@ impl RaceRenderer {
             signs: Vec::new(),
             rear: RearView::default(),
             headlights: Headlights::new(cars.humans.iter().chain(cars.rivals).copied()),
-            target: None,
+            target: RenderTarget::new(rl, thread),
             humans,
             rivals,
             ghosts,
@@ -465,15 +465,12 @@ impl RaceRenderer {
         // The views in the render target's pixels; the HUD in the window's, over the picture.
         let window = (rl.get_screen_width(), rl.get_screen_height());
         let render = crate::display::render_size(window);
-        let target = match RenderTarget::sized(self.target.take(), rl, thread, render) {
-            Ok(target) => Some(target),
-            Err(error) => {
-                log::warn!("render target: {error}");
-                None
-            }
-        };
+        let antialiasing = crate::display::antialiasing();
+        if let Err(error) = self.target.fit(rl, thread, render, antialiasing) {
+            log::warn!("render target: {error}");
+        }
         // Without a render target, the views go straight to the window.
-        let screen = target.as_ref().map_or(window, RenderTarget::size);
+        let screen = self.target.size().unwrap_or(window);
         let area = open_pod_render::picture_area(screen, window);
         let layout = ScreenLayout::of(session.viewers.len(), self.split);
         let viewports = open_pod_render::views(layout, screen);
@@ -508,9 +505,7 @@ impl RaceRenderer {
 
         let clear = open_pod_render::convert::color(self.scene.sky.clear);
         let mut d = rl.begin_drawing(thread);
-        if let Some(target) = &target {
-            target.begin();
-        }
+        self.target.begin();
         d.clear_background(clear);
         for (k, shot) in shots.iter().enumerate() {
             // Cars and objects in this view's light (their highlight follows its camera).
@@ -526,12 +521,11 @@ impl RaceRenderer {
                 .clear_background(Color::BLACK);
             self.draw_view(&mut d, session, 0, shot, screen, seconds);
         }
-        if let Some(target) = &target {
-            target.end();
+        if self.target.size().is_some() {
+            self.target.end();
             d.clear_background(Color::BLACK);
-            target.present(&mut d, area);
+            self.target.present(&mut d, area);
         }
-        self.target = target;
         hud.draw(&mut d, &hud_viewports, session, &names);
         stats.mark(Scene::Race, Phase::Draw);
     }
