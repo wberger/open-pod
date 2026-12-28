@@ -120,23 +120,24 @@ mod tests {
         ("setup_pod_french", "FRENCH"),
         ("setup_pod_german", "GERMAN"),
     ];
-    /// Environment variable that points at GOG's installed game folder, which the English
     /// The installer whose files the installed folder holds.
     const ENGLISH: &str = "ENGLISH";
 
     #[test]
     fn data_and_music_are_taken() {
-        let target =
-            |destination| target(destination).map(|path| path.to_string_lossy().into_owned());
+        // Joined with the system's separator: `\` on Windows.
         assert_eq!(
-            target(r"{app}\DATA\BINARY\Video\X.BBM").as_deref(),
-            Some("DATA/BINARY/Video/X.BBM")
+            target(r"{app}\DATA\BINARY\Video\X.BBM"),
+            Some(PathBuf::from_iter(["DATA", "BINARY", "Video", "X.BBM"]))
         );
         assert_eq!(
-            target(r"{APP}\data\loader.exe").as_deref(),
-            Some("DATA/loader.exe")
+            target(r"{APP}\data\loader.exe"),
+            Some(PathBuf::from_iter(["DATA", "loader.exe"]))
         );
-        assert_eq!(target(r"{app}\Track02.mp3").as_deref(), Some("Track02.mp3"));
+        assert_eq!(
+            target(r"{app}\Track02.mp3"),
+            Some(PathBuf::from("Track02.mp3"))
+        );
         for left_out in [
             r"{app}\PODX3Dfx.exe",
             r"{app}\\goggame.dll",

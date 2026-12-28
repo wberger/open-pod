@@ -155,6 +155,9 @@ mod tests {
         }
         let expected: Vec<f32> = samples.iter().map(|&s| f32::from(s) / 32_768.0).collect();
         assert_eq!(decoded, expected);
+
+        // Windows keeps an open file: closed before it goes.
+        drop(music);
         std::fs::remove_file(path).unwrap();
     }
 

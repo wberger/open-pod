@@ -147,6 +147,9 @@ mod tests {
         }
         let audio = Disc::open(&cue).unwrap().audio().unwrap().unwrap();
         assert_eq!(samples * 2, audio.len());
+
+        // Windows keeps an open file: closed before it goes.
+        drop(music);
         fs::remove_dir_all(folder).unwrap();
     }
 

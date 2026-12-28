@@ -414,6 +414,9 @@ mod tests {
         );
         assert_eq!(iso.find("README.TXT/X").unwrap(), None);
         assert_eq!(iso.find("MISSING").unwrap(), None);
+
+        // Windows keeps an open file: closed before it goes.
+        drop(iso);
         std::fs::remove_file(path).unwrap();
     }
 

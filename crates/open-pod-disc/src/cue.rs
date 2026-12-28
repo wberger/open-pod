@@ -355,10 +355,12 @@ FILE "POD (Track 2).bin" BINARY
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("POD.BIN"), []).unwrap();
 
-        assert_eq!(
-            bin_file(&folder, "pod.bin").unwrap(),
-            folder.join("POD.BIN")
-        );
+        // Windows and macOS find `pod.bin` as it is spelt, Linux by the search: either way the
+        // file itself.
+        let found = bin_file(&folder, "pod.bin").unwrap();
+        assert_eq!(found.parent(), Some(folder.as_path()));
+        assert!(found.file_name().unwrap().eq_ignore_ascii_case("POD.BIN"));
+        assert!(found.is_file());
         assert!(matches!(
             bin_file(&folder, "other.bin"),
             Err(DiscError::MissingFile(_))
