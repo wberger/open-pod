@@ -6,7 +6,9 @@ Each release's section is its release notes on GitHub.
 
 Plays from a POD disc image or GOG's installer: a setup wizard imports the game's data and music,
 no mounting or installing needed. Also new: an antialiasing option and smoother frame pacing with
-V-Sync.
+V-Sync, bug fixes, performance improvements.
+
+**Network and internet games need this version on every machine:** 1.4.0 can't play with 1.3.0 or older.
 
 ### Setup
 
