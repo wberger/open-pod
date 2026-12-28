@@ -8,7 +8,11 @@
 //!          along its edges, the run moving on each frame
 //! style 3: two one-pixel frames with notched corners, the whole pulsing
 //!          between red and yellow
+//! style 5: style 3's pulse on two ellipses, one inside the other, for the
+//!          round buttons
 //! ```
+
+use std::f64::consts::TAU;
 
 use open_pod_formats::menu::{Frame, SCREEN_HEIGHT, SCREEN_WIDTH};
 use open_pod_hud::{FontId, HudFonts, TextSize};
@@ -30,6 +34,8 @@ const PULSE_FROM: [u8; 3] = [255, 0, 0];
 const PULSE_TO: [u8; 3] = [255, 255, 0];
 /// Style 3's blend steps.
 const PULSE_STEPS: i32 = 16;
+/// Style 5 puts an ellipse's pixel every hundredth of a radian.
+const ELLIPSE_STEP: f64 = 0.01;
 
 /// The cursor: font 2's `#`, the glove (`cuir.TGA`), standing 40 pixels below the pointer.
 const CURSOR_FONT: FontId = FontId(2);
@@ -47,9 +53,8 @@ pub(crate) enum Style {
     RunBlue,
     /// The red-yellow pulse.
     Pulse,
-    /// Nothing the port draws: style 5's circles frame only options the port never focuses,
-    /// the volume buttons (hidden) and the lobby's network − and + (disabled).
-    None,
+    /// Style 5: the pulse on an ellipse, for round buttons.
+    PulseEllipse,
 }
 
 /// A focused option's style and insets: `x + left`, `y + top`, `width − narrower`,
@@ -75,7 +80,7 @@ pub(crate) fn border(menu: MenuId, option: usize) -> Border {
 
 /// The original's border of an option (run for every option of the shipped menus the port opens).
 fn original_border(menu: MenuId, option: usize) -> Border {
-    use Style::{None, Pulse, Run, RunBlue};
+    use Style::{Pulse, PulseEllipse, Run, RunBlue};
     match (menu, option) {
         (MenuId::Results | MenuId::ThreeLapsResults, 1) | (MenuId::GhostResults, 4) => {
             Border::new(Run, [0; 4])
@@ -85,7 +90,7 @@ fn original_border(menu: MenuId, option: usize) -> Border {
         (MenuId::GhostResults, 3) => Border::new(Run, [5, 4, 2, 0]),
         (MenuId::Options, 1) => Border::new(Pulse, [8, 5, 0, 2]),
         (MenuId::Options, 8) => Border::new(Pulse, [0, 1, 3, 5]),
-        (MenuId::Options, 19..=20) => Border::new(None, [0; 4]),
+        (MenuId::Options, 19..=20) => Border::new(PulseEllipse, [0; 4]),
         (MenuId::Options, 22) => Border::new(Pulse, [1, 3, 2, 5]),
         (MenuId::Controls, 6 | 7) => Border::new(Run, [7, 8, 15, 14]),
         (MenuId::Tracks, 28) => Border::new(Run, [7, 4, 13, 10]),
@@ -107,7 +112,7 @@ fn original_border(menu: MenuId, option: usize) -> Border {
         (MenuId::ChampionshipStart, 16) => Border::new(RunBlue, [8, 8, 20, 18]),
         (MenuId::ChampionshipStart, 17) => Border::new(RunBlue, [8, 5, 19, 19]),
         (MenuId::ChampionshipStart, 18) => Border::new(RunBlue, [0, 0, 10, 8]),
-        (MenuId::Lobby, 7 | 8) => Border::new(None, [3, 4, 0, 0]),
+        (MenuId::Lobby, 7 | 8) => Border::new(PulseEllipse, [3, 4, 0, 0]),
         (MenuId::Lobby, 16) => Border::new(Pulse, [3, 0, 3, 0]),
         (MenuId::Lobby, 17) => Border::new(Pulse, [0, 2, 0, 2]),
         (MenuId::Lobby, 87) => Border::new(Pulse, [8, 5, 17, 10]),
@@ -178,7 +183,7 @@ impl Animation {
             Style::Run => self.run(x, y, w, h, (RUN_FROM, RUN_TO), spans),
             Style::RunBlue => self.run(x, y, w, h, (BLUE_FROM, RUN_FROM), spans),
             Style::Pulse => self.pulse(x, y, w, h, spans),
-            Style::None => {}
+            Style::PulseEllipse => self.pulse_ellipse(x, y, w, h, spans),
         }
     }
 
@@ -226,9 +231,26 @@ impl Animation {
 
     /// Style 3: two outlines, one wider and one taller, which notch the corners.
     fn pulse(&mut self, x: i32, y: i32, w: i32, h: i32, spans: &mut Vec<Span>) {
-        let color = blend(PULSE_FROM, PULSE_TO, self.pulse, PULSE_STEPS);
+        let color = self.pulse_color();
         outline(x - 1, y, w + 1, h - 1, color, spans);
         outline(x, y - 1, w - 1, h + 1, color, spans);
+        self.step_pulse();
+    }
+
+    /// Style 5: two ellipses about the same centre, the inner a pixel in from the outer.
+    fn pulse_ellipse(&mut self, x: i32, y: i32, w: i32, h: i32, spans: &mut Vec<Span>) {
+        let color = self.pulse_color();
+        ellipse(x - 1, y, w, h, color, spans);
+        ellipse(x, y + 1, w - 2, h - 2, color, spans);
+        self.step_pulse();
+    }
+
+    fn pulse_color(&self) -> [u8; 3] {
+        blend(PULSE_FROM, PULSE_TO, self.pulse, PULSE_STEPS)
+    }
+
+    /// The pulse's blend one step on, turning at red and at yellow.
+    fn step_pulse(&mut self) {
         self.pulse += self.pulse_step;
         if self.pulse > PULSE_STEPS {
             self.pulse = PULSE_STEPS;
@@ -282,6 +304,26 @@ pub(crate) fn outline(x: i32, y: i32, w: i32, h: i32, color: [u8; 3], spans: &mu
     for row in y..y + h {
         spans.push(pixel(x, row, color));
         spans.push(pixel(x + w, row, color));
+    }
+}
+
+/// An ellipse inscribed in `w × h` from `(x, y)`, as points every [`ELLIPSE_STEP`] radians:
+/// `centre + (w·cos a / 2, h·sin a / 2)`, truncated towards the centre. The truncation leaves
+/// the left, top and bottom a pixel short of the right.
+fn ellipse(x: i32, y: i32, w: i32, h: i32, color: [u8; 3], spans: &mut Vec<Span>) {
+    let (cx, cy) = (x + w / 2, y + h / 2);
+    let (w, h) = (f64::from(w), f64::from(h));
+    let mut last = None;
+    let mut angle = 0.0_f64;
+    while angle < TAU {
+        let (sin, cos) = angle.sin_cos();
+        let point = (cx + (w * cos / 2.0) as i32, cy + (h * sin / 2.0) as i32);
+        // Neighbouring angles often land on the same pixel: one span for it.
+        if last != Some(point) {
+            spans.push(pixel(point.0, point.1, color));
+            last = Some(point);
+        }
+        angle += ELLIPSE_STEP;
     }
 }
 
@@ -379,7 +421,7 @@ mod tests {
         );
         assert_eq!(
             original_border(MenuId::from(51), 7),
-            Border::new(Style::None, [3, 4, 0, 0])
+            Border::new(Style::PulseEllipse, [3, 4, 0, 0])
         );
         assert_eq!(
             original_border(MenuId::from(51), 16),
@@ -449,6 +491,73 @@ mod tests {
         assert_eq!(colors[0], PULSE_FROM);
         assert_eq!((colors[16], colors[17]), (PULSE_TO, PULSE_TO));
         assert_eq!(colors[33], PULSE_FROM);
+    }
+
+    /// The round buttons pulse on an ellipse: the options' volume − and +, the lobby's countdown
+    /// − and + (the host's).
+    #[test]
+    fn round_buttons_pulse_on_an_ellipse() {
+        for option in [19, 20] {
+            assert_eq!(
+                border(MenuId::Options, option),
+                Border::new(Style::PulseEllipse, [0; 4])
+            );
+        }
+        for option in [7, 8] {
+            assert_eq!(
+                border(MenuId::Lobby, option),
+                Border::new(Style::PulseEllipse, [3, 4, 0, 0])
+            );
+        }
+    }
+
+    /// A volume button's 40×40 frame: two rings around (309, 20), 20 and 19 pixels out at angle
+    /// 0. The truncated offsets fall a pixel short on the left, top and bottom: 3.14 and 1.57 lie
+    /// just off π and π/2.
+    #[test]
+    fn the_ellipse_rings_hug_the_frame() {
+        let frame = Frame {
+            top: 0,
+            bottom: 40,
+            left: 290,
+            right: 330,
+        };
+        let mut spans = Vec::new();
+        Animation::default().draw(Border::new(Style::PulseEllipse, [0; 4]), &frame, &mut spans);
+        let (cx, cy) = (309, 20);
+        let distance = |span: &Span| (span.left - cx, span.y - cy);
+        let right = spans.iter().map(|s| distance(s).0).max();
+        let left = spans.iter().map(|s| distance(s).0).min();
+        let bottom = spans.iter().map(|s| distance(s).1).max();
+        let top = spans.iter().map(|s| distance(s).1).min();
+        assert_eq!(
+            (left, right, top, bottom),
+            (Some(-19), Some(20), Some(-19), Some(19))
+        );
+
+        // Both rings at angle 0, one pixel each, all in the pulse's first colour.
+        assert!(spans.contains(&pixel(cx + 20, cy, PULSE_FROM)));
+        assert!(spans.contains(&pixel(cx + 19, cy, PULSE_FROM)));
+        assert!(
+            spans
+                .iter()
+                .all(|s| s.left == s.right && s.color == PULSE_FROM)
+        );
+    }
+
+    #[test]
+    fn the_ellipse_pulses_with_the_rectangles() {
+        let mut animation = Animation::default();
+        let frame = Frame {
+            top: 0,
+            bottom: 40,
+            left: 0,
+            right: 40,
+        };
+        let mut spans = Vec::new();
+        animation.draw(Border::new(Style::PulseEllipse, [0; 4]), &frame, &mut spans);
+        animation.draw(Border::new(Style::Pulse, [0; 4]), &frame, &mut spans);
+        assert_eq!(animation.pulse, 2);
     }
 
     #[test]
