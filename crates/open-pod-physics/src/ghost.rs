@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Time Attack ghosts (§5): the run recorded at 10 frames a second, and a recorded run played back
+//! Time Attack ghosts: the run recorded at 10 frames a second, and a recorded run played back
 //! between its frames.
 //!
 //! ```text

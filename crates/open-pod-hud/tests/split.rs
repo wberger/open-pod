@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The HUD of a split screen's views (§8.2): the two-player records, each player's keys, the
+//! The HUD of a split screen's views: the two-player records, each player's keys, the
 //! screen's elements in the first view, the panel's split blocks. Needs the game data
 //! (`OPEN_POD_DATA_DIR`); skipped without it.
 

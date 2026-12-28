@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The analog controls (§4.2): steering that follows the amount, a throttle and a brake by how far
+//! The analog controls: steering that follows the amount, a throttle and a brake by how far
 //! they are pushed. AV1 on BELTANE; needs the game data (`OPEN_POD_DATA_DIR`), skipped without it.
 
 use open_pod_data::{DirSource, GameData, locate_data_dir};

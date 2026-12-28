@@ -27,7 +27,7 @@ pub(super) fn sprite_track(r: &mut Reader<'_>, variant: AssetVariant) -> Result<
     let sprites = r.count(4)?;
     let _sprite_total = r.i32()?;
     r.pstring()?;
-    // Sprite pages are 256 texels in both variants (validated by `podfmt.py` on BL4).
+    // Sprite pages are 256 texels in both variants (checked on BL4).
     TextureChapter::parse(r, variant, 256)?;
     r.skip(sprites * 5 * 4)?;
     for _ in 0..frames {

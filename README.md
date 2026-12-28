@@ -146,6 +146,7 @@ right away. To drive with one, bind it under Options → Controls.
   |---|---|
   | Mode | windowed, borderless, exclusive fullscreen |
   | Resolution | common sizes up to the monitor's |
+  | Antialiasing | MSAA 4× (the default), off; from the next start |
   | V-Sync | on, off |
   | FPS limit | none, 60, 120, 240 |
   | Style | Software (the MMX version's files), 3dfx (the Voodoo version's), Optimized (the richer file of each) |

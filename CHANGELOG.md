@@ -5,20 +5,40 @@ Each release's section is its release notes on GitHub.
 ## 1.4.0
 
 Plays from a POD disc image or GOG's installer: a setup wizard imports the game's data and music,
-no mounting or installing needed.
+no mounting or installing needed. Also new: an antialiasing option and smoother frame pacing with
+V-Sync.
 
 ### Setup
 
 * Without the game's data, a setup wizard asks for the game's folder, a disc image or GOG's
-  installer, or quits.
-  It replaces the folder dialog.
-* A disc image (`.cue` with its `.bin` files) is imported into a folder you choose, beside the
-  program by default: `DATA`, and the CD's music as `Track02.flac`. Progress is shown; Escape
-  cancels. A folder that already holds `DATA` is refused.
-* GOG's installer (`setup_pod_….exe`, any language) is unpacked the same way: `DATA` and
-  `Track02.mp3`, without installing.
+  installer, or quits. It replaces the folder dialog.
+* Disc images (a cue sheet with its `.bin` files) are read directly, without mounting: `DATA` is
+  copied from the ISO 9660 data track, and the CD-DA audio track is encoded to FLAC
+  (`Track02.flac`). The target folder is chosen, beside the program by default. Progress is shown;
+  Escape cancels. A folder that already holds `DATA` is refused.
+* GOG's installer (`setup_pod_….exe`, Inno Setup, any language) is extracted the same way, without
+  running it: `DATA` and `Track02.mp3`.
 * `--import FILE` (`.cue` or `.exe`) opens the wizard at the import.
 * The race music also plays from `Track02.flac`.
+
+### Graphics
+
+* Options → Graphics: antialiasing, 4× MSAA (the default) or off, applied at the next start. Off
+  lowers the GPU load.
+* Delta-time snapping: with V-Sync, measured frame times are rounded to whole refresh intervals,
+  so the interpolated motion stays even when frame timing jitters near the GPU's limit. Variable
+  refresh rates (G-Sync, FreeSync) are not snapped.
+* Loading screen: the progress bar advances per loaded asset, as in the original, instead of by
+  time. On slow machines it showed no progress.
+* Lower CPU time per frame: unchanged shader uniforms are no longer sent, uniform locations are
+  cached, skid mark and smoke meshes are uploaded only when they change, and text drawing no
+  longer copies its glyph keys.
+
+### Race
+
+* Ranking: a car crossing the line no longer leads for a moment. Its lap counted before its
+  position on the driving graph wrapped to the new lap; that position now counts as past the
+  line, as in the original.
 
 ## 1.3.0
 

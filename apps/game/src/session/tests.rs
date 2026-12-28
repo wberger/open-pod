@@ -674,7 +674,7 @@ fn the_autopilot_drives_off_forward_after_the_countdown() {
 }
 
 /// A ghost run records the player at 10 frames a second; replayed, the ghost drives the same
-/// path from the line on, between the frames blended (§5).
+/// path from the line on, between the frames blended.
 #[test]
 fn a_recorded_run_replays_as_a_ghost() {
     const SECONDS: usize = 12;

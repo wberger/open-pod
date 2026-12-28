@@ -91,7 +91,7 @@ fn start_on(track_id: &str) -> Option<(Car, CollisionWorld)> {
     let tracks = data.tracks(AssetVariant::Voodoo).expect("track list");
     let entry = tracks.iter().find(|t| t.id == track_id).expect("track");
     let track = data.load_track(entry).expect("track");
-    // The recordings run without a graph (`make_tick_vectors.py`), and on the file's parameters.
+    // The recordings run without a graph, and on the file's parameters.
     let mut world = CollisionWorld::from_track(&track, Difficulty::Normal);
     world.graph = None;
     let mut car = Car::new(
@@ -455,7 +455,7 @@ fn push_vectors(vectors: &[FixedVec3], words: &mut Vec<u32>) {
     }
 }
 
-/// The state of the marks as words, in the order of `make_skid_vectors.py`.
+/// The state of the marks as words, in the recording's order.
 fn skid_words(marks: &SkidMarks) -> Vec<u32> {
     let mut words = Vec::new();
     for ribbon in &marks.ribbons {
@@ -544,7 +544,7 @@ fn skid_marks_across_sectors_match() {
     replay_skid_marks(&open_pod_data::recorded!("skid_weave.bin"));
 }
 
-/// The state of the smoke as words, in the order of `make_smoke_vectors.py`.
+/// The state of the smoke as words, in the recording's order.
 fn smoke_words(smoke: &TyreSmoke) -> Vec<u32> {
     let mut words = Vec::new();
     for plume in &smoke.plumes {
@@ -796,7 +796,7 @@ fn beacon_crossings_across_every_beacon_match() {
 }
 
 /// The start countdown, the engine held at 4500 rpm on the brake, then full throttle: the
-/// launch the countdown gives (`make_tick_vectors.py`, `Launch`).
+/// launch the countdown gives (the recording's `Launch`).
 #[test]
 fn a_launch_from_the_countdown_matches() {
     /// Ticks of the countdown in the recording.

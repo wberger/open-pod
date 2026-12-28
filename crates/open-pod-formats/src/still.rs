@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The films' still images (§6): a `.BBM` still and the credits' pages in `CREDITS.BVB`, both
+//! The films' still images: a `.BBM` still and the credits' pages in `CREDITS.BVB`, both
 //! Windows DIBs in a PBDF file.
 //!
 //! ```text

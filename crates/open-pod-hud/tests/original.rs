@@ -32,7 +32,7 @@ const FRAME: Fixed = open_pod_physics::TICK_DT;
 /// The countdown's length in ms of the PC clock.
 const COUNTDOWN_MS: i32 = 5500;
 const MS_PER_SECOND: i32 = 1000;
-/// The map element and where the player is on the graph (`make_hud_vectors.py`).
+/// The map element and where the player is on the graph, as recorded.
 const MAP_ELEMENT: usize = 16;
 const MAP_ARC: usize = 3;
 const MAP_INDEX: usize = 10;

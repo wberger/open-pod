@@ -75,7 +75,7 @@ impl BitOrAssign for Input {
     }
 }
 
-/// How far a control is pushed: by the input's flag, or by an amount (§4.2).
+/// How far a control is pushed: by the input's flag, or by an amount.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Axis {
     /// The flag decides: keys and buttons.

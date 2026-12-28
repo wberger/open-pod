@@ -813,7 +813,7 @@ impl GpuTrack {
             }
         }
         if shows(LayerKind::Decoration) {
-            // Each with its sector, as `drawSector` does (§8.2).
+            // Each with its sector, as the game draws them.
             let drawn = |&&(_, shown, sector): &&(Vec<GpuModel>, bool, Option<usize>)| {
                 shown && sector.is_none_or(&sectors)
             };

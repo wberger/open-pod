@@ -751,7 +751,7 @@ mod tests {
     use crate::clock::TICK_DT;
     use lines::Line;
 
-    /// `make_ai_vectors.py`: the original controller's decisions in random situations.
+    /// The recording: the original controller's decisions in random situations.
     /// Words per car in a case: position, three axes, velocity, front right wheel spin.
     const CAR_WORDS: usize = 16;
 

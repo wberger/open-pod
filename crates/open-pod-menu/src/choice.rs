@@ -371,7 +371,7 @@ pub enum Carry {
     RaceStart,
 }
 
-/// A film the front end wants shown (§5).
+/// A film the front end wants shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Showing {
     /// The credits (`VIEW_CREDITS`).

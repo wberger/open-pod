@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! A ghost run's ghosts and recording (§5): the chosen runs played back beside the player, the
+//! A ghost run's ghosts and recording: the chosen runs played back beside the player, the
 //! player's run recorded at 10 frames a second.
 //!
 //! ```text

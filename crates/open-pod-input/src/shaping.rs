@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! How a source's value becomes an amount: the original's response curves (§4.2). Pads' sticks
+//! How a source's value becomes an amount: the original's response curves. Pads' sticks
 //! answer as the original's joystick, but steer softer; their triggers as pedals.
 
 use crate::bindings::Source;

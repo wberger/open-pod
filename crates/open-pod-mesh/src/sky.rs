@@ -71,7 +71,7 @@ const SUN_VIEW_LIMIT: f32 = -0.153;
 /// How sky and panorama meet what lies below them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SkyStyle {
-    /// As the game draws them, with the hard borders (§4).
+    /// As the game draws them, with the hard borders.
     #[default]
     Original,
     /// Without the borders, from the track's own data alone.
