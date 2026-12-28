@@ -32,7 +32,7 @@ use crate::race_render::{Cars, Overlays, RaceRenderer};
 use crate::race_start::{Field, Play, Run, load_audio, load_course, load_rivals, start_session_on};
 use crate::session::{Session, ViewSwitch};
 use crate::track_audio::TrackSounds;
-use crate::{MICROS_PER_SECOND, RaceSetup, grid};
+use crate::{RaceSetup, grid};
 
 /// The computer drivers the demo asks for: the grid's eight.
 const DEMO_RACERS: usize = 8;
@@ -203,7 +203,7 @@ fn frames(
     let started = Instant::now();
     let mut last = started;
     let mut last_series_tick = 0;
-    let mut snap = crate::display::frame_snap();
+    let mut snap = peripherals.display.frame_snap();
     while !rl.window_should_close() {
         if interrupted(rl, peripherals.pads) {
             return Ok(DemoEnd::Interrupted);
@@ -245,7 +245,7 @@ fn frames(
         renderer.update_trails(session);
         hud.update(session, frame_micros);
 
-        let seconds = started.elapsed().as_micros() as f32 / MICROS_PER_SECOND;
+        let seconds = started.elapsed().as_secs_f32();
         let overlays = Overlays {
             hud: &mut *hud,
             labels: Labels::Off,

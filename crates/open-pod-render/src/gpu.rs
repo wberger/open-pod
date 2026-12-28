@@ -587,9 +587,12 @@ pub struct GpuScene {
     // raylib does not free material textures or shaders together with a model, so these
     // only have to outlive the draw calls; declaring them last drops them last anyway.
     atlas: GpuTexture,
-    /// The faces' and the shadows'; the faces' takes the emissive colour.
+    /// The faces' ([`FACES`]) and the shadows'; the faces' takes the emissive colour.
     shaders: [Shader; 2],
 }
+
+/// The faces' shader in [`GpuScene`]'s shaders.
+const FACES: usize = 0;
 
 impl GpuScene {
     /// Uploads every part of `scene`, which was built for `profile`, lit as `look` and `light`.
@@ -782,7 +785,7 @@ impl GpuScene {
     /// draws; only with [`PartLight::Shader`].
     pub fn set_wheels(&mut self, wheels: &[Mat4; WHEELS]) {
         if let Some(lit) = &self.lit {
-            lit.set_wheels(&mut self.uniforms.bind(&self.shaders[0]), wheels);
+            lit.set_wheels(&mut self.uniforms.bind(&self.shaders[FACES]), wheels);
         }
     }
 
@@ -790,20 +793,20 @@ impl GpuScene {
     /// (`open_pod_mesh::light::repair_emissive`).
     pub fn set_emissive(&mut self, emissive: [f32; 3]) {
         let emissive = Vector3::new(emissive[0], emissive[1], emissive[2]);
-        (self.uniforms.bind(&self.shaders[0])).set(self.emissive, emissive);
+        (self.uniforms.bind(&self.shaders[FACES])).set(self.emissive, emissive);
     }
 
     /// The car's light for its next draws; only with [`PartLight::Shader`].
     pub fn set_light(&mut self, light: &CarLight<'_>) {
         if let Some(lit) = &self.lit {
-            lit.set_car(&mut self.uniforms.bind(&self.shaders[0]), light);
+            lit.set_car(&mut self.uniforms.bind(&self.shaders[FACES]), light);
         }
     }
 
     /// How the car takes the view for its next draws; only with [`PartLight::Shader`].
     pub fn set_view(&mut self, view: SpecularView) {
         if let Some(lit) = &self.lit {
-            lit.set_view(&mut self.uniforms.bind(&self.shaders[0]), view);
+            lit.set_view(&mut self.uniforms.bind(&self.shaders[FACES]), view);
         }
     }
 

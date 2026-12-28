@@ -7,12 +7,16 @@ use ffmpeg::software::resampling;
 use ffmpeg::{ChannelLayout, codec, decoder, frame};
 use ffmpeg_next as ffmpeg;
 
-use crate::MusicError;
+use crate::CodecError;
 
 /// Interleaved stereo.
 const CHANNELS: usize = 2;
 /// The metadata key of a stream's title.
 const TITLE: &str = "title";
+/// A resampled frame's room: the converted count this many times over, plus the samples the
+/// resampler may hold back from earlier frames.
+const ROOM_FACTOR: usize = 2;
+const HELD_BACK: usize = 64;
 
 /// A sound stream's decoder.
 pub struct Sound {
@@ -26,7 +30,7 @@ pub struct Sound {
 
 impl Sound {
     /// A sound stream's decoder, to stereo float at `rate`.
-    pub fn open(stream: &ffmpeg::Stream<'_>, rate: u32) -> Result<Self, MusicError> {
+    pub fn open(stream: &ffmpeg::Stream<'_>, rate: u32) -> Result<Self, CodecError> {
         Ok(Self {
             stream: stream.index(),
             name: stream.metadata().get(TITLE).map(str::to_owned),
@@ -53,7 +57,7 @@ impl Sound {
         &mut self,
         packet: Option<&ffmpeg::Packet>,
         out: &mut impl Extend<Vec<f32>>,
-    ) -> Result<(), MusicError> {
+    ) -> Result<(), CodecError> {
         match packet {
             Some(packet) => self.decoder.send_packet(packet)?,
             None => self.decoder.send_eof()?,
@@ -61,7 +65,7 @@ impl Sound {
         self.receive(out)
     }
 
-    fn receive(&mut self, out: &mut impl Extend<Vec<f32>>) -> Result<(), MusicError> {
+    fn receive(&mut self, out: &mut impl Extend<Vec<f32>>) -> Result<(), CodecError> {
         let mut decoded = frame::Audio::empty();
         loop {
             match self.decoder.receive_frame(&mut decoded) {
@@ -84,8 +88,8 @@ impl Sound {
                     self.rate,
                 )?),
             };
-            // Room for the rate's change and what the resampler holds back.
-            let room = decoded.samples() * self.rate as usize / decoded.rate() as usize * 2 + 64;
+            let converted = decoded.samples() * self.rate as usize / decoded.rate() as usize;
+            let room = converted * ROOM_FACTOR + HELD_BACK;
             let mut stereo = frame::Audio::new(
                 Sample::F32(sample::Type::Packed),
                 room,

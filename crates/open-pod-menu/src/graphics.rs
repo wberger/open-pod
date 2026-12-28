@@ -30,7 +30,7 @@ use open_pod_hud::{FontId, TextSize};
 
 use crate::handlers::Flow;
 
-use crate::{Part, Split, SpriteDraw, SpriteMirror, TextDraw, UNTINTED};
+use crate::{MenuFrame, Part, Split, SpriteDraw, SpriteMirror, TextDraw, UNTINTED};
 use open_pod_formats::menu::OptionState;
 
 /// The menu whose screen file it draws from: the pause menu's.
@@ -233,7 +233,7 @@ const BACK_BASELINE: i32 = 438;
 /// Font 2's descent at full size: the line its glyphs stand on lies this far below its
 /// letters' baseline.
 const DESCENT: i32 = 5;
-/// A setting waiting for a restart: its label and value, and the hint, in the lobby's green.
+/// A setting waiting for a restart: its label and value, and the hint, in green.
 const PENDING_TINT: [u8; 3] = [90, 255, 90];
 
 /// OK's right inset, the multi player buttons' left.
@@ -257,7 +257,7 @@ pub enum ModelKind {
     Car(String, crate::CarFinish),
 }
 
-/// A setting of the screens.
+/// A setting of the screens, in the screen's order: its index is its place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Row {
     Mode,
@@ -280,6 +280,13 @@ const ROWS: [Row; 8] = [
     Row::Split,
     Row::Cars,
 ];
+
+impl Row {
+    /// The row's place on the screen, and its word's in [`Words::rows`].
+    const fn index(self) -> usize {
+        self as usize
+    }
+}
 
 /// A row's options: label, −, value, +.
 const PER_ROW: usize = 4;
@@ -680,24 +687,23 @@ impl FrontEnd {
         self.settings.graphics.cars == CarView::Model
     }
 
-    /// The graphics screen's plates under its values; its title and the style's captions.
-    pub(crate) fn graphics_extras(&self, menu: MenuId) -> (Vec<SpriteDraw>, Vec<TextDraw>) {
+    /// The graphics screen's plates under its values; its title and the style's captions; a
+    /// setting waiting for a restart in green.
+    pub(crate) fn graphics_extras(&self, menu: MenuId, frame: &mut MenuFrame) {
         if menu != MenuId::Graphics {
-            return (Vec::new(), Vec::new());
+            return;
         }
-        let plates = (0..ROWS.len())
-            .flat_map(|k| {
-                let frame = self.option(k * PER_ROW + VALUE_OPTION).frame;
-                sliced(BORROWED + OPTIONS_SCREEN, &FIELD, &frame)
-            })
-            .collect();
+        frame.sprites.extend((0..ROWS.len()).flat_map(|k| {
+            let value = self.option(k * PER_ROW + VALUE_OPTION).frame;
+            sliced(BORROWED + OPTIONS_SCREEN, &FIELD, &value)
+        }));
         let words = graphics_texts::words(self.settings.language);
-        let mut texts = self.heading(words.graphics);
-        texts.extend(self.style_captions(words));
+        frame.texts.extend(self.heading(words.graphics));
+        frame.texts.extend(self.style_captions(words));
         if self.restart_pending() {
-            texts.push(self.restart_hint(words));
+            self.tint_row(Row::Antialiasing, &mut frame.texts);
+            frame.texts.push(self.restart_hint(words));
         }
-        (plates, texts)
     }
 
     /// The antialiasing chosen differs from the window's, which keeps its own until a restart.
@@ -706,19 +712,18 @@ impl FrontEnd {
         screen.editing.antialiasing != screen.window_antialiasing
     }
 
-    /// An option label's tint: green for the antialiasing row's label and value while it waits
-    /// for a restart.
-    pub(crate) fn label_tint(&self, menu: MenuId, option: usize) -> [u8; 3] {
-        let row = ROWS
-            .iter()
-            .position(|&r| r == Row::Antialiasing)
-            .unwrap_or(0);
-        let base = row * PER_ROW;
-        let marked = option == base || option == base + VALUE_OPTION;
-        if menu == MenuId::Graphics && marked && self.restart_pending() {
-            PENDING_TINT
-        } else {
-            UNTINTED
+    /// The row's label and value, drawn in their options' frames, in [`PENDING_TINT`].
+    fn tint_row(&self, row: Row, texts: &mut [TextDraw]) {
+        let first = row.index() * PER_ROW;
+        let frames = [first, first + VALUE_OPTION].map(|option| self.option(option).frame);
+        let inside = |frame: &Frame, text: &TextDraw| {
+            (frame.left..=frame.right).contains(&text.x)
+                && (frame.top..=frame.bottom).contains(&text.y)
+        };
+        for text in texts {
+            if frames.iter().any(|frame| inside(frame, text)) {
+                text.tint = PENDING_TINT;
+            }
         }
     }
 
@@ -797,16 +802,7 @@ enum Change {
 }
 
 const fn row_word(row: Row, words: &Words) -> &'static str {
-    words.rows[match row {
-        Row::Mode => 0,
-        Row::Resolution => 1,
-        Row::Antialiasing => 2,
-        Row::VSync => 3,
-        Row::FrameRate => 4,
-        Row::Style => 5,
-        Row::Split => 6,
-        Row::Cars => 7,
-    }]
+    words.rows[row.index()]
 }
 
 /// Each letter's place from the text's start: as the font sets them or, wider than `room`,
@@ -836,13 +832,21 @@ mod tests {
     use crate::navigation::tests::{click, front_end};
 
     /// The rows: the look's after the display's.
-    const ANTIALIASING: usize = 2;
-    const FRAME_RATE: usize = 4;
-    const STYLE: usize = 5;
-    const SPLIT: usize = 6;
-    const CARS: usize = 7;
+    const ANTIALIASING: usize = Row::Antialiasing.index();
+    const FRAME_RATE: usize = Row::FrameRate.index();
+    const STYLE: usize = Row::Style.index();
+    const SPLIT: usize = Row::Split.index();
+    const CARS: usize = Row::Cars.index();
     const BACK_OPTION: usize = ROWS.len() * PER_ROW;
     const OK_OPTION: usize = BACK_OPTION + 1;
+
+    /// Each row stands at its index.
+    #[test]
+    fn rows_stand_at_their_index() {
+        for (k, row) in ROWS.iter().enumerate() {
+            assert_eq!(row.index(), k, "{row:?}");
+        }
+    }
 
     /// Options' graphics button.
     fn open(fe: &mut FrontEnd) {

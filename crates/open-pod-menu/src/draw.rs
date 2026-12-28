@@ -112,9 +112,8 @@ impl FrontEnd {
                 _ => None,
             };
             if let Some(text) = text
-                && let Some(mut draw) = self.label(option, text)
+                && let Some(draw) = self.label(option, text)
             {
-                draw.tint = self.label_tint(menu, index);
                 frame.texts.push(draw);
             }
             if let OptionKind::EditBox(edit) = &option.kind
@@ -201,9 +200,7 @@ impl FrontEnd {
         frame.sprites.extend(self.session_sprites(menu));
         frame.texts.extend(self.session_texts(menu));
         self.championship_extras(menu, frame);
-        let (plates, titles) = self.graphics_extras(menu);
-        frame.sprites.extend(plates);
-        frame.texts.extend(titles);
+        self.graphics_extras(menu, frame);
         let (field, title) = self.connection_extras(menu);
         frame.sprites.extend(field);
         frame.texts.extend(title);

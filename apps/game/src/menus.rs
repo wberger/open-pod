@@ -16,12 +16,12 @@ use open_pod_formats::records::Records;
 use open_pod_hud::HudFonts;
 use open_pod_input::{Key, Source as InputSource};
 use open_pod_menu::{
-    Action, AssetGroups, Assets, BORROWED_IMAGES, CarChoice, CarLists, Catalog, ChampionshipRace,
-    ChampionshipRequest, Columns, ControlTexts, EditKey, FrontEnd, GhostLine, GhostTransfer,
-    LOADING_SCREEN, LoadingBar, MenuId, MenuInput, MusicPlayer, Outcome, PLAYER_IMAGE_MENU,
-    PLAYER_IMAGES, RaceChoice, RaceResults, RaceTrack, RecordCell, RecordRow, RecordsOrigin,
-    RecordsRequest, ResultTexts, Settings, SoundSettings, Start, TEST_TRACK, TrackChoice,
-    TrackInfoTexts, TrackRecordsRequest, loading_frame,
+    Action, Antialiasing, AssetGroups, Assets, BORROWED_IMAGES, CarChoice, CarLists, Catalog,
+    ChampionshipRace, ChampionshipRequest, Columns, ControlTexts, EditKey, FrontEnd, GhostLine,
+    GhostTransfer, LOADING_SCREEN, LoadingBar, MenuId, MenuInput, MusicPlayer, Outcome,
+    PLAYER_IMAGE_MENU, PLAYER_IMAGES, RaceChoice, RaceResults, RaceTrack, RecordCell, RecordRow,
+    RecordsOrigin, RecordsRequest, ResultTexts, Settings, SoundSettings, Start, TEST_TRACK,
+    TrackChoice, TrackInfoTexts, TrackRecordsRequest, loading_frame,
 };
 use open_pod_physics::{DamageMode, Difficulty, RunKind};
 use open_pod_render::GpuMenu;
@@ -30,6 +30,7 @@ use raylib::prelude::*;
 use crate::championship_files::{self, CarsRecord};
 use crate::cinema::{Cinema, Ending};
 use crate::cli::Cli;
+use crate::display::Display;
 use crate::frame_stats::{FrameStats, Phase, Scene};
 use crate::hud::GameHud;
 use crate::net::DataDigest;
@@ -108,8 +109,6 @@ pub(crate) struct Menus {
     screenshot: Option<std::path::PathBuf>,
     /// Testing (`--frame-stats`).
     stats: FrameStats,
-    /// The window, which follows the graphics options.
-    display: Option<crate::display::Display>,
     /// The 3-D views the menus show.
     views: crate::menu_views::MenuViews,
     /// The network's session, and its race until it starts.
@@ -178,6 +177,7 @@ impl Menus {
         cli: &Cli,
         settings: Settings,
         speakers: &Speakers,
+        window: Antialiasing,
     ) -> Result<Self> {
         let menus = data.load_menus()?;
         let font_file = data.load_menu_fonts()?;
@@ -235,7 +235,7 @@ impl Menus {
         let assets = asset_groups(data, &catalog);
         let mut front_end = FrontEnd::new(&menus, fonts, catalog, settings.clone(), start)
             .with_monitor(crate::display::monitor())
-            .with_window_antialiasing(crate::display::window_antialiasing())
+            .with_window_antialiasing(window)
             .with_assets(assets);
         if let Some(menu) = cli.menu {
             front_end.open(MenuId::from(menu));
@@ -259,7 +259,6 @@ impl Menus {
             car_records,
             screenshot: cli.menu.and(cli.screenshot.clone()),
             stats: FrameStats::new(cli.frame_stats, None),
-            display: None,
             views: crate::menu_views::MenuViews::new(),
             lobby: NetworkLobby::default(),
         })
@@ -280,11 +279,6 @@ impl Menus {
         }
     }
 
-    pub(crate) fn with_display(mut self, display: crate::display::Display) -> Self {
-        self.display = Some(display);
-        self
-    }
-
     pub(crate) fn with_cinema(mut self, cinema: Cinema) -> Self {
         self.cinema = Some(cinema);
         self
@@ -297,8 +291,9 @@ impl Menus {
         thread: &RaylibThread,
         data: &GameData<S>,
         pads: &mut Pads,
+        display: &mut Display,
     ) -> Result<Option<Outcome>> {
-        self.frames(rl, thread, data, pads)
+        self.frames(rl, thread, data, pads, display)
     }
 
     /// A session's race waits for every machine's cars and the host's start: the network's
@@ -407,6 +402,7 @@ impl Menus {
         thread: &RaylibThread,
         data: &GameData<S>,
         pads: &mut Pads,
+        display: &mut Display,
     ) -> Result<Option<Outcome>> {
         let mut clock = MenuClock::new(Instant::now());
         let mut drawn = 0;
@@ -426,7 +422,7 @@ impl Menus {
             }
             self.lobby.screen = None;
 
-            self.keep_options(rl, data);
+            self.keep_options(rl, data, display);
             self.save_requested(data);
             if let Some(showing) = self.front_end.take_showing()
                 && let Some(cinema) = &self.cinema
@@ -458,15 +454,18 @@ impl Menus {
 
     /// The options take effect: the sound's volume, the window, the options' sounds; a
     /// changed option goes to the file at once, as the original's to `Ubi.ini`.
-    fn keep_options<S: AssetSource>(&mut self, rl: &mut RaylibHandle, data: &GameData<S>) {
+    fn keep_options<S: AssetSource>(
+        &mut self,
+        rl: &mut RaylibHandle,
+        data: &GameData<S>,
+        display: &mut Display,
+    ) {
         self.output.set(self.front_end.settings().sound);
         if *self.front_end.settings() != self.saved {
             self.saved = self.front_end.settings().clone();
             save_settings(data, &self.saved);
         }
-        if let Some(display) = &mut self.display {
-            display.apply(rl, &self.front_end.settings().graphics);
-        }
+        display.apply(rl, &self.front_end.settings().graphics);
         if let Some(sounds) = &mut self.sounds {
             sounds.play(self.front_end.take_sounds());
         }
@@ -610,9 +609,10 @@ impl Menus {
         thread: &RaylibThread,
         data: &GameData<S>,
         pads: &mut Pads,
+        display: &mut Display,
     ) -> Result<Option<Outcome>> {
         self.front_end.pause();
-        self.run(rl, thread, data, pads)
+        self.run(rl, thread, data, pads, display)
     }
 
     /// Back from a race: its results, or the main menu.
@@ -657,18 +657,15 @@ impl Menus {
         Ok(loading)
     }
 
-    /// A part of the race is loaded: the bar a step further.
-    pub(crate) fn step_loading(
+    /// `done` of the race's parts are loaded: the bar that far.
+    pub(crate) fn show_loaded(
         &mut self,
         rl: &mut RaylibHandle,
         thread: &RaylibThread,
         loading: &mut Loading,
+        done: u32,
     ) {
-        // A restart loads no files again: the screen stays away.
-        if loading.done == crate::race_loop::LOADING_PARTS {
-            return;
-        }
-        loading.done += 1;
+        loading.done = done;
         self.draw_loading(rl, thread, loading, LoadingShown::Loading);
     }
 

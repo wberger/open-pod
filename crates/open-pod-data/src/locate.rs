@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 pub const DATA_DIR_ENV: &str = "OPEN_POD_DATA_DIR";
 
 /// The data folder's name in a game folder, in any case.
-const DATA_DIR_NAME: &str = "DATA";
+pub const DATA_DIR_NAME: &str = "DATA";
 /// The folder a data directory holds the game's files in.
-const BINARY_DIR: &str = "BINARY";
+pub const BINARY_DIR: &str = "BINARY";
 
 /// A macOS app: its program's folder in the bundle, and the bundle's extension.
 const APP_PROGRAM_DIR: &str = "Contents/MacOS";

@@ -50,7 +50,7 @@ mod track_audio;
 mod trails;
 mod viewer;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Parser;
@@ -60,13 +60,14 @@ use open_pod_data::{
 };
 use open_pod_formats::car::CarSettings;
 use open_pod_menu::CarFinish;
-use open_pod_menu::{Antialiasing, GhostChoice, Outcome, RaceResults, Split};
+use open_pod_menu::{Antialiasing, GhostChoice, Outcome, RaceResults, Resolution, Split};
 use open_pod_physics::{DamageMode, Difficulty, Gearbox, RunKind};
 use raylib::prelude::*;
 
 use crate::cheats::RaceCheats;
 use crate::cinema::{Cinema, Ending};
 use crate::cli::Cli;
+use crate::display::Display;
 use crate::menus::Menus;
 use crate::music::Playback;
 use crate::pads::Pads;
@@ -75,7 +76,8 @@ use crate::race_render::chrome_variant;
 use crate::setup_wizard::Setup;
 use crate::speakers::Speakers;
 
-const MICROS_PER_SECOND: f32 = 1e6;
+/// Microseconds in a second.
+const MICROS_PER_SECOND: u64 = 1_000_000;
 
 /// A race, or the setup screen's test drive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -282,8 +284,9 @@ enum DataDir {
     Chosen(PathBuf),
 }
 
-/// The game's `DATA` without asking: `--data`, else found, else kept in the settings.
-fn found_data_dir(cli: &Cli, saves: Option<&Path>) -> Result<Option<PathBuf>> {
+/// The game's `DATA` without asking: `--data`, else found, else kept in `settings`, the
+/// settings file's text.
+fn found_data_dir(cli: &Cli, settings: Option<&str>) -> Result<Option<PathBuf>> {
     if let Some(data) = locate_data_dir(cli.data.as_deref()) {
         return Ok(Some(data));
     }
@@ -291,26 +294,13 @@ fn found_data_dir(cli: &Cli, saves: Option<&Path>) -> Result<Option<PathBuf>> {
         anyhow::bail!(NO_DATA);
     }
 
-    Ok(saves
-        .and_then(|saves| std::fs::read_to_string(saves.join(SETTINGS_FILE)).ok())
-        .and_then(|text| open_pod_menu::data_dir_in_settings(&text))
+    Ok(settings
+        .and_then(open_pod_menu::data_dir_in_settings)
         .and_then(|path| data_dir_of(&path)))
 }
 
-fn main() -> Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    let cli = Cli::parse();
-
-    let saves = locate_save_dir(cli.save_dir.as_deref());
-    let found = found_data_dir(&cli, saves.as_deref())?;
-
-    // MSAA is the window's, chosen as it opens: a change in the settings waits for a restart.
-    let antialiasing = saves
-        .as_deref()
-        .and_then(|saves| std::fs::read_to_string(saves.join(SETTINGS_FILE)).ok())
-        .map_or_else(Antialiasing::default, |text| {
-            open_pod_menu::antialiasing_in_settings(&text)
-        });
+/// The window, at its size until the settings are applied.
+fn open_window(antialiasing: Antialiasing) -> (RaylibHandle, RaylibThread) {
     let mut builder = raylib::init();
     builder
         .size(WIDTH as i32, HEIGHT as i32)
@@ -320,10 +310,27 @@ fn main() -> Result<()> {
     if antialiasing == Antialiasing::Msaa4 {
         builder.msaa_4x();
     }
-    crate::display::open_with(antialiasing);
     let (mut rl, thread) = builder.build();
     // Escape is the menus' and the race's, not the window's.
     rl.set_exit_key(None);
+    (rl, thread)
+}
+
+fn main() -> Result<()> {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    let cli = Cli::parse();
+
+    let saves = locate_save_dir(cli.save_dir.as_deref());
+    let settings_text = (saves.as_deref())
+        .and_then(|saves| std::fs::read_to_string(saves.join(SETTINGS_FILE)).ok());
+    let found = found_data_dir(&cli, settings_text.as_deref())?;
+
+    // MSAA is the window's, chosen as it opens: a change in the settings waits for a restart.
+    let antialiasing = (settings_text.as_deref()).map_or_else(
+        Antialiasing::default,
+        open_pod_menu::antialiasing_in_settings,
+    );
+    let (mut rl, thread) = open_window(antialiasing);
     let mut pads = Pads::start();
 
     // Without the data, or asked to import, the setup wizard gets it.
@@ -365,6 +372,7 @@ fn main() -> Result<()> {
     let mut peripherals = Peripherals {
         speakers: &speakers,
         pads: &mut pads,
+        display: Display::new(&cli, Resolution::new(WIDTH, HEIGHT), antialiasing),
         cheats: RaceCheats::default(),
     };
     let mut settings = menus::settings(&data, &cli, &speakers)?;
@@ -372,8 +380,7 @@ fn main() -> Result<()> {
         settings.data = Some(path);
     }
     menus::save_settings(&data, &settings);
-    let mut display = display::Display::new(&cli, open_pod_menu::Resolution::new(WIDTH, HEIGHT));
-    display.apply(&mut rl, &settings.graphics);
+    peripherals.display.apply(&mut rl, &settings.graphics);
     speakers.output_settings().set(settings.sound);
     if let Some(views) = cli.demo {
         let race = RaceSetup::from_cli(&cli, &settings);
@@ -403,9 +410,16 @@ fn main() -> Result<()> {
     if cinema.start(&mut rl, &thread, peripherals.pads, settings.intro.into())? == Ending::Closed {
         return Ok(());
     }
-    let mut menus = Menus::load(&mut rl, &thread, &data, &cli, settings, &speakers)?
-        .with_cinema(cinema)
-        .with_display(display);
+    let mut menus = Menus::load(
+        &mut rl,
+        &thread,
+        &data,
+        &cli,
+        settings,
+        &speakers,
+        peripherals.display.antialiasing(),
+    )?
+    .with_cinema(cinema);
     play(&mut rl, &thread, &data, &cli, &mut menus, &mut peripherals)
 }
 
@@ -419,17 +433,18 @@ fn play(
     peripherals: &mut Peripherals<'_>,
 ) -> Result<()> {
     loop {
-        let choice = match menus.run(rl, thread, data, peripherals.pads)? {
-            Some(Outcome::Race(choice)) => choice,
-            Some(Outcome::Demo(choice)) => {
-                let shown = demo::from_menus(rl, thread, data, cli, menus, choice, peripherals);
-                if shown == demo::DemoEnd::Closed {
-                    break;
+        let choice =
+            match menus.run(rl, thread, data, peripherals.pads, &mut peripherals.display)? {
+                Some(Outcome::Race(choice)) => choice,
+                Some(Outcome::Demo(choice)) => {
+                    let shown = demo::from_menus(rl, thread, data, cli, menus, choice, peripherals);
+                    if shown == demo::DemoEnd::Closed {
+                        break;
+                    }
+                    continue;
                 }
-                continue;
-            }
-            _ => break,
-        };
+                _ => break,
+            };
         let mut setup = menus.race_setup(&choice);
         menus.seat_network(&mut setup);
         match run_race(rl, thread, data, cli, &setup, peripherals, Some(menus))? {

@@ -3,7 +3,7 @@ use thiserror::Error;
 
 /// Errors raised while decoding or encoding sound.
 #[derive(Debug, Error)]
-pub enum MusicError {
+pub enum CodecError {
     /// `FFmpeg` failed.
     #[error("FFmpeg: {0}")]
     Ffmpeg(#[from] ffmpeg_next::Error),

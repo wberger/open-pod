@@ -1,5 +1,5 @@
 [package]
-name = "open-pod-music"
+name = "open-pod-codec"
 description = "Sound through FFmpeg: decoded to stereo float at the output's rate, CD audio encoded to FLAC"
 version.workspace = true
 edition.workspace = true

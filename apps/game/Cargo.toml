@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-static-ffmpeg = ["open-pod-video/static-ffmpeg", "open-pod-music/static-ffmpeg"]
+static-ffmpeg = ["open-pod-video/static-ffmpeg", "open-pod-codec/static-ffmpeg"]
 
 [dependencies]
 anyhow.workspace = true
@@ -21,7 +21,7 @@ log.workspace = true
 open-pod-audio.workspace = true
 open-pod-data.workspace = true
 open-pod-disc.workspace = true
-open-pod-music.workspace = true
+open-pod-codec.workspace = true
 open-pod-hud.workspace = true
 open-pod-input.workspace = true
 open-pod-formats.workspace = true

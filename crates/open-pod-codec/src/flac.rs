@@ -13,7 +13,7 @@ use ffmpeg::format::{Sample, sample};
 use ffmpeg::{ChannelLayout, codec, encoder, frame};
 use ffmpeg_next as ffmpeg;
 
-use crate::MusicError;
+use crate::CodecError;
 
 /// CD audio: samples a second per channel.
 pub const CD_RATE: u32 = 44_100;
@@ -28,7 +28,7 @@ pub fn encode_flac(
     pcm: &mut impl Read,
     out: &Path,
     progress: &mut impl FnMut(u64) -> ControlFlow<()>,
-) -> Result<ControlFlow<()>, MusicError> {
+) -> Result<ControlFlow<()>, CodecError> {
     ffmpeg::init()?;
     let codec = encoder::find(codec::Id::FLAC).ok_or(ffmpeg::Error::EncoderNotFound)?;
     let mut output = ffmpeg::format::output(out)?;
@@ -84,14 +84,14 @@ pub fn encode_flac(
 }
 
 /// Reads until `buffer` is full or the input ends; the count read.
-fn fill(input: &mut impl Read, buffer: &mut [u8]) -> Result<usize, MusicError> {
+fn fill(input: &mut impl Read, buffer: &mut [u8]) -> Result<usize, CodecError> {
     let mut filled = 0;
     while filled < buffer.len() {
         match input.read(&mut buffer[filled..]) {
             Ok(0) => break,
             Ok(count) => filled += count,
             Err(error) if error.kind() == ErrorKind::Interrupted => {}
-            Err(error) => return Err(MusicError::Io(error)),
+            Err(error) => return Err(CodecError::Io(error)),
         }
     }
     Ok(filled)
@@ -103,7 +103,7 @@ fn write_packets(
     output: &mut ffmpeg::format::context::Output,
     time_base: ffmpeg::Rational,
     stream_time_base: ffmpeg::Rational,
-) -> Result<(), MusicError> {
+) -> Result<(), CodecError> {
     let mut packet = ffmpeg::Packet::empty();
     while encoder.receive_packet(&mut packet).is_ok() {
         packet.set_stream(0);

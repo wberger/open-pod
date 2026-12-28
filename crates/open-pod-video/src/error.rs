@@ -12,5 +12,5 @@ pub enum VideoError {
     NoPictures,
     /// The film's sound failed.
     #[error("sound: {0}")]
-    Sound(#[from] open_pod_music::MusicError),
+    Sound(#[from] open_pod_codec::CodecError),
 }

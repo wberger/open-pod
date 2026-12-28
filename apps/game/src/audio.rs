@@ -423,7 +423,7 @@ mod tests {
         let mut session = race(None, StartMode::Countdown)?;
         let mut mixer = Mixer::new(RATE);
         let (mut left, mut log) = (Vec::new(), String::new());
-        let frames = (u64::from(RATE) * FRAME_MICROS / 1_000_000) as usize;
+        let frames = (u64::from(RATE) * FRAME_MICROS / crate::MICROS_PER_SECOND) as usize;
         let mut block = vec![0.0; frames * 2];
         for tick in 0..TICKS {
             let mut held = Input::ACCELERATE;

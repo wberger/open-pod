@@ -2639,6 +2639,7 @@ dependencies = [
  "inno",
  "log",
  "open-pod-audio",
+ "open-pod-codec",
  "open-pod-data",
  "open-pod-device",
  "open-pod-disc",
@@ -2650,7 +2651,6 @@ dependencies = [
  "open-pod-math",
  "open-pod-menu",
  "open-pod-mesh",
- "open-pod-music",
  "open-pod-net",
  "open-pod-physics",
  "open-pod-render",
@@ -2668,6 +2668,15 @@ version = "1.3.0"
 dependencies = [
  "open-pod-formats",
  "open-pod-math",
+]
+
+[[package]]
+name = "open-pod-codec"
+version = "1.3.0"
+dependencies = [
+ "ffmpeg-next",
+ "open-pod-data",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2780,15 +2789,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "open-pod-music"
-version = "1.3.0"
-dependencies = [
- "ffmpeg-next",
- "open-pod-data",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "open-pod-net"
 version = "1.3.0"
 dependencies = [
@@ -2843,8 +2843,8 @@ name = "open-pod-video"
 version = "1.3.0"
 dependencies = [
  "ffmpeg-next",
+ "open-pod-codec",
  "open-pod-data",
- "open-pod-music",
  "thiserror 2.0.21",
 ]
 

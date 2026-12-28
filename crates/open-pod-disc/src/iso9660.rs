@@ -12,6 +12,7 @@
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::ops::ControlFlow;
 use std::path::Path;
 
 use crate::{DiscError, SectorSize, Track, TrackKind};
@@ -29,6 +30,12 @@ const STANDARD_ID: &[u8] = b"CD001";
 const ROOT_RECORD: usize = 156;
 /// A directory record's fixed part, before the name.
 const RECORD_HEADER: usize = 33;
+/// A directory record's fields: the extent's first sector and size (both-endian, little-endian
+/// first), the flags, the name's length.
+const EXTENT_SECTOR: usize = 2;
+const EXTENT_SIZE: usize = 10;
+const RECORD_FLAGS: usize = 25;
+const NAME_LENGTH: usize = 32;
 /// A directory record's flag: the entry is a directory.
 const DIRECTORY_FLAG: u8 = 0x02;
 /// Sectors read at once while copying.
@@ -161,7 +168,7 @@ impl Iso9660 {
                 .ok_or(DiscError::NotIso9660)?;
             at += length;
 
-            let name_length = usize::from(record[32]);
+            let name_length = usize::from(record[NAME_LENGTH]);
             let name = record
                 .get(RECORD_HEADER..RECORD_HEADER + name_length)
                 .ok_or(DiscError::NotIso9660)?;
@@ -172,7 +179,7 @@ impl Iso9660 {
             entries.push(Entry {
                 name: plain_name(name),
                 extent: extent_of(record),
-                kind: if record[25] & DIRECTORY_FLAG == 0 {
+                kind: if record[RECORD_FLAGS] & DIRECTORY_FLAG == 0 {
                     EntryKind::File
                 } else {
                     EntryKind::Directory
@@ -225,13 +232,14 @@ impl Iso9660 {
         Ok(files)
     }
 
-    /// Writes a file's data to `out`, telling `copied` each written count of bytes.
+    /// Writes a file's data to `out`, telling `copied` each written count of bytes; `copied` may
+    /// stop it, the file then incomplete.
     pub fn copy(
         &mut self,
         file: &Entry,
         out: &mut impl Write,
-        copied: &mut impl FnMut(u64),
-    ) -> Result<(), DiscError> {
+        copied: &mut impl FnMut(u64) -> ControlFlow<()>,
+    ) -> Result<ControlFlow<()>, DiscError> {
         let mut buffer = vec![0; SECTORS_PER_READ * SECTOR];
         let mut sector = file.extent.sector;
         let mut left = file.extent.size as usize;
@@ -242,11 +250,13 @@ impl Iso9660 {
 
             let used = left.min(chunk.len());
             out.write_all(&chunk[..used])?;
-            copied(used as u64);
             left -= used;
             sector += sectors as u32;
+            if copied(used as u64).is_break() {
+                return Ok(ControlFlow::Break(()));
+            }
         }
-        Ok(())
+        Ok(ControlFlow::Continue(()))
     }
 }
 
@@ -256,8 +266,8 @@ fn extent_of(record: &[u8]) -> Extent {
         u32::from_le_bytes([record[at], record[at + 1], record[at + 2], record[at + 3]])
     };
     Extent {
-        sector: le(2),
-        size: le(10),
+        sector: le(EXTENT_SECTOR),
+        size: le(EXTENT_SIZE),
     }
 }
 
@@ -271,21 +281,25 @@ fn plain_name(name: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cue::{RAW_DATA_OFFSET, RAW_SECTOR};
 
     /// A raw sector's parts around the user data: sync and header, then error correction.
-    const RAW_TAIL: usize = 2352 - 16 - SECTOR;
+    const RAW_HEAD: usize = RAW_DATA_OFFSET as usize;
+    const RAW_TAIL: usize = RAW_SECTOR as usize - RAW_HEAD - SECTOR;
 
     /// A directory record.
     fn record(name: &[u8], sector: u32, size: u32, flags: u8) -> Vec<u8> {
         let length = RECORD_HEADER + name.len() + (1 - name.len() % 2);
         let mut record = vec![0; length];
         record[0] = length as u8;
-        record[2..6].copy_from_slice(&sector.to_le_bytes());
-        record[6..10].copy_from_slice(&sector.to_be_bytes());
-        record[10..14].copy_from_slice(&size.to_le_bytes());
-        record[14..18].copy_from_slice(&size.to_be_bytes());
-        record[25] = flags;
-        record[32] = name.len() as u8;
+        let both = |record: &mut [u8], at: usize, value: u32| {
+            record[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            record[at + 4..at + 8].copy_from_slice(&value.to_be_bytes());
+        };
+        both(&mut record, EXTENT_SECTOR, sector);
+        both(&mut record, EXTENT_SIZE, size);
+        record[RECORD_FLAGS] = flags;
+        record[NAME_LENGTH] = name.len() as u8;
         record[RECORD_HEADER..RECORD_HEADER + name.len()].copy_from_slice(name);
         record
     }
@@ -299,7 +313,7 @@ mod tests {
         descriptor[1..6].copy_from_slice(STANDARD_ID);
         let root = record(&[0], 18, SECTOR as u32, DIRECTORY_FLAG);
         descriptor[ROOT_RECORD..ROOT_RECORD + root.len()].copy_from_slice(&root);
-        sectors[16] = descriptor;
+        sectors[FIRST_DESCRIPTOR as usize] = descriptor;
         sectors[17][0] = LAST_DESCRIPTOR;
         sectors[17][1..6].copy_from_slice(STANDARD_ID);
 
@@ -342,7 +356,7 @@ mod tests {
         let mut bytes = vec![0xAA; lead];
         for data in &sectors {
             if sector == SectorSize::Raw {
-                bytes.extend_from_slice(&[0xEE; 16]);
+                bytes.extend_from_slice(&[0xEE; RAW_HEAD]);
             }
             bytes.extend_from_slice(data);
             if sector == SectorSize::Raw {
@@ -381,9 +395,18 @@ mod tests {
 
         let mut out = Vec::new();
         let mut total = 0;
-        iso.copy(&files[0].1, &mut out, &mut |bytes| total += bytes)
-            .unwrap();
+        let flow = iso.copy(&files[0].1, &mut out, &mut |bytes| {
+            total += bytes;
+            ControlFlow::Continue(())
+        });
+        assert_eq!(flow.unwrap(), ControlFlow::Continue(()));
         assert_eq!((out, total), (content, 5000));
+        let stopped = iso.copy(
+            &files[0].1,
+            &mut Vec::new(),
+            &mut |_| ControlFlow::Break(()),
+        );
+        assert_eq!(stopped.unwrap(), ControlFlow::Break(()));
 
         assert_eq!(
             iso.find("DATA/BINARY/noext").unwrap().unwrap().extent.size,

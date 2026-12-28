@@ -13,7 +13,7 @@ mod flac;
 mod music;
 mod sound;
 
-pub use error::MusicError;
+pub use error::CodecError;
 pub use flac::{CD_RATE, encode_flac};
 pub use music::Music;
 pub use sound::Sound;

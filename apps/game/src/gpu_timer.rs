@@ -22,6 +22,7 @@ const GL_QUERY_RESULT_AVAILABLE: c_uint = 0x8867;
 
 type Proc = unsafe extern "C" fn();
 type GenQueries = unsafe extern "system" fn(c_int, *mut c_uint);
+type DeleteQueries = unsafe extern "system" fn(c_int, *const c_uint);
 type BeginQuery = unsafe extern "system" fn(c_uint, c_uint);
 type EndQuery = unsafe extern "system" fn(c_uint);
 type GetQueryInt = unsafe extern "system" fn(c_uint, c_uint, *mut c_int);
@@ -49,6 +50,7 @@ pub(crate) enum Wait {
 
 /// The queries, each free or with a frame on its way.
 pub(crate) struct GpuTimer {
+    delete: DeleteQueries,
     begin: BeginQuery,
     end: EndQuery,
     available: GetQueryInt,
@@ -63,10 +65,12 @@ impl GpuTimer {
     /// `None` if the driver lacks the queries.
     pub(crate) fn new() -> Option<Self> {
         let generate = function!(c"glGenQueries", GenQueries)?;
+        let delete = function!(c"glDeleteQueries", DeleteQueries)?;
         let mut free = vec![0; QUERIES];
         // SAFETY: room for as many names as asked for.
         unsafe { generate(QUERIES as c_int, free.as_mut_ptr()) };
         Some(Self {
+            delete,
             begin: function!(c"glBeginQuery", BeginQuery)?,
             end: function!(c"glEndQuery", EndQuery)?,
             available: function!(c"glGetQueryObjectiv", GetQueryInt)?,
@@ -112,5 +116,19 @@ impl GpuTimer {
             self.free.push(query);
         }
         times
+    }
+}
+
+impl Drop for GpuTimer {
+    /// The queries given back to the driver: each race makes its own.
+    fn drop(&mut self) {
+        let pending = self
+            .pending
+            .iter()
+            .chain(&self.running)
+            .map(|&(query, _)| query);
+        let queries: Vec<c_uint> = self.free.iter().copied().chain(pending).collect();
+        // SAFETY: generated queries, each named once; a running or pending one may be deleted.
+        unsafe { (self.delete)(queries.len() as c_int, queries.as_ptr()) };
     }
 }

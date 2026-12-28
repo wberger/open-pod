@@ -23,16 +23,16 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::DiscError;
+use crate::{DiscError, SECTOR};
 
 /// Sectors a second.
 const FRAMES_PER_SECOND: u64 = 75;
 /// A raw sector: CD audio, or a data sector with its header and error correction.
-const RAW_SECTOR: u64 = 2352;
+pub(crate) const RAW_SECTOR: u64 = 2352;
 /// A data sector's user data only.
-const COOKED_SECTOR: u64 = 2048;
+const COOKED_SECTOR: u64 = SECTOR as u64;
 /// Where the user data starts in a raw mode 1 sector: after the sync pattern and header.
-const RAW_DATA_OFFSET: u64 = 16;
+pub(crate) const RAW_DATA_OFFSET: u64 = 16;
 
 /// The index at which a track starts; index 0 is its pregap.
 const TRACK_START_INDEX: u8 = 1;

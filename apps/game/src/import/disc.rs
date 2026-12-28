@@ -11,13 +11,11 @@ use std::io::{BufWriter, Write};
 use std::ops::ControlFlow;
 use std::path::Path;
 
+use open_pod_codec::encode_flac;
+use open_pod_data::{BINARY_DIR, DATA_DIR_NAME, FLAC_MUSIC_FILE};
 use open_pod_disc::{Disc, EntryKind};
-use open_pod_music::encode_flac;
 
-use super::{BINARY_DIR, DATA_DIR, ImportError, Progress, Stage};
-
-/// The music's file, which the game finds beside `DATA`.
-const MUSIC_FILE: &str = "Track02.flac";
+use super::{ImportError, Progress, Stage};
 
 /// Writes the disc's `DATA` and music into `part`.
 pub(super) fn fill(
@@ -28,12 +26,12 @@ pub(super) fn fill(
     let disc = Disc::open(cue)?;
     let mut iso = disc.file_system()?;
     if !iso
-        .find(&format!("{DATA_DIR}/{BINARY_DIR}"))?
+        .find(&format!("{DATA_DIR_NAME}/{BINARY_DIR}"))?
         .is_some_and(|entry| entry.kind == EntryKind::Directory)
     {
         return Err(ImportError::NotPodDisc);
     }
-    let data = iso.find(DATA_DIR)?.ok_or(ImportError::NotPodDisc)?;
+    let data = iso.find(DATA_DIR_NAME)?.ok_or(ImportError::NotPodDisc)?;
 
     // DATA, file by file: the total known beforehand from the directories.
     let files = iso.files_below(data.extent)?;
@@ -42,23 +40,22 @@ pub(super) fn fill(
         .map(|(_, file)| u64::from(file.extent.size))
         .sum();
     let mut done = 0;
-    let mut flow = ControlFlow::Continue(());
     for (path, file) in &files {
-        let target = part.join(DATA_DIR).join(path);
+        let target = part.join(DATA_DIR_NAME).join(path);
         fs::create_dir_all(target.parent().unwrap_or(part))?;
         let mut out = BufWriter::new(File::create(&target)?);
-        iso.copy(file, &mut out, &mut |bytes| {
+        let flow = iso.copy(file, &mut out, &mut |bytes| {
             done += bytes;
-            flow = progress(Progress {
+            progress(Progress {
                 stage: Stage::Data,
                 done,
                 total,
-            });
+            })
         })?;
-        out.flush()?;
         if flow.is_break() {
             return Ok(flow);
         }
+        out.flush()?;
     }
 
     // The music, if the disc has an audio track.
@@ -69,7 +66,7 @@ pub(super) fn fill(
     let mut done = 0;
     Ok(encode_flac(
         &mut audio.samples()?,
-        &part.join(MUSIC_FILE),
+        &part.join(FLAC_MUSIC_FILE),
         &mut |bytes| {
             done += bytes;
             progress(Progress {
@@ -86,11 +83,11 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
+    use open_pod_codec::{CD_RATE, Music};
     use open_pod_data::DATA_DIR_ENV;
-    use open_pod_music::{CD_RATE, Music};
 
     use super::super::tests::{assert_same_files, scratch};
-    use super::super::{Imported, PART_DIR, Source, import};
+    use super::super::{Imported, PART_DIR, Source, SourceKind, import};
     use super::*;
 
     /// Environment variable that points at the folder of the disc images.
@@ -131,21 +128,21 @@ mod tests {
         };
         let folder = scratch("gold");
         let mut last = BTreeMap::new();
-        let source = Source::DiscImage(cue.clone());
+        let source = Source::new(SourceKind::DiscImage, cue.clone());
         let imported = import(&source, &folder, &mut |progress| {
             last.insert(progress.stage as u8, progress);
             ControlFlow::Continue(())
         })
         .unwrap();
-        assert_eq!(imported, Imported::Done(folder.join(DATA_DIR)));
+        assert_eq!(imported, Imported::Done(folder.join(DATA_DIR_NAME)));
         assert!(!folder.join(PART_DIR).exists());
         for progress in last.values() {
             assert_eq!(progress.done, progress.total, "{progress:?}");
         }
 
-        assert_same_files(&folder.join(DATA_DIR), Path::new(&original));
+        assert_same_files(&folder.join(DATA_DIR_NAME), Path::new(&original));
 
-        let mut music = Music::open(&folder.join(MUSIC_FILE), CD_RATE).unwrap();
+        let mut music = Music::open(&folder.join(FLAC_MUSIC_FILE), CD_RATE).unwrap();
         let mut samples = 0;
         while let Some(frames) = music.decode().unwrap() {
             samples += frames.len() as u64;
@@ -163,14 +160,18 @@ mod tests {
         };
         let folder = scratch("cancel");
         let mut calls = 0;
-        let imported = import(&Source::DiscImage(cue), &folder, &mut |_| {
-            calls += 1;
-            if calls < 100 {
-                ControlFlow::Continue(())
-            } else {
-                ControlFlow::Break(())
-            }
-        })
+        let imported = import(
+            &Source::new(SourceKind::DiscImage, cue),
+            &folder,
+            &mut |_| {
+                calls += 1;
+                if calls < 100 {
+                    ControlFlow::Continue(())
+                } else {
+                    ControlFlow::Break(())
+                }
+            },
+        )
         .unwrap();
         assert_eq!(imported, Imported::Cancelled);
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
@@ -188,9 +189,11 @@ mod tests {
             "FILE x.bin BINARY\nTRACK 01 MODE1/2048\nINDEX 01 00:00:00\n",
         )
         .unwrap();
-        let result = import(&Source::DiscImage(cue), &folder, &mut |_| {
-            ControlFlow::Continue(())
-        });
+        let result = import(
+            &Source::new(SourceKind::DiscImage, cue),
+            &folder,
+            &mut |_| ControlFlow::Continue(()),
+        );
         assert!(matches!(
             result,
             Err(ImportError::Disc(open_pod_disc::DiscError::NotIso9660))

@@ -12,7 +12,7 @@ use ffmpeg::format::Pixel;
 use ffmpeg::software::scaling;
 use ffmpeg::{codec, decoder, frame, media};
 use ffmpeg_next as ffmpeg;
-use open_pod_music::Sound;
+use open_pod_codec::Sound;
 
 use crate::reorder::{Reorder, Slot};
 use crate::{Picture, VideoError};

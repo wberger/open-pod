@@ -1,25 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Tests against the GOG release's music. They pass with a notice when it is absent.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use open_pod_data::{DirSource, GameData};
-use open_pod_music::Music;
+use open_pod_codec::Music;
+use open_pod_data::{DirSource, GameData, data_dir_of};
 
 const RATE: u32 = 48_000;
 
-/// The GOG release's game folder in this repository, which has `Track02.mp3`.
-const GOG_DATA: &str = "context/POD2_0_GOG/DATA";
+/// Environment variable that points at GOG's installed game folder, with `Track02.mp3`.
+const GOG_DIR_ENV: &str = "OPEN_POD_GOG_DIR";
 
 fn music_path() -> Option<PathBuf> {
-    let cwd = std::env::current_dir().ok()?;
-    let found = cwd
-        .ancestors()
-        .map(|dir| dir.join(GOG_DATA))
-        .find(|dir| dir.is_dir())
-        .and_then(|dir| GameData::new(DirSource::new(dir)).music_path());
+    let found = std::env::var_os(GOG_DIR_ENV)
+        .and_then(|dir| data_dir_of(Path::new(&dir)))
+        .and_then(|data| GameData::new(DirSource::new(data)).music_path());
     if found.is_none() {
-        eprintln!("no game data: skipped");
+        eprintln!("no ${GOG_DIR_ENV}: skipped");
     }
     found
 }

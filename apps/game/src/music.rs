@@ -15,7 +15,7 @@ use std::thread;
 use std::time::Duration;
 
 use open_pod_audio::Music;
-use open_pod_music::Music as MusicFile;
+use open_pod_codec::Music as MusicFile;
 
 use crate::speakers::OUTPUT_RATE;
 
@@ -143,23 +143,20 @@ fn open(path: &Path) -> Option<MusicFile> {
 mod tests {
     use std::time::Instant;
 
-    use open_pod_data::{DirSource, GameData};
+    use open_pod_data::{DirSource, GameData, data_dir_of};
 
     use super::*;
 
-    /// The GOG release's game folder in this repository.
-    const GOG_DATA: &str = "context/POD2_0_GOG/DATA";
+    /// Environment variable that points at GOG's installed game folder, with `Track02.mp3`.
+    const GOG_DIR_ENV: &str = "OPEN_POD_GOG_DIR";
     const PATIENCE: Duration = Duration::from_secs(5);
 
     fn gog_music() -> Option<PathBuf> {
-        let cwd = std::env::current_dir().ok()?;
-        let found = cwd
-            .ancestors()
-            .map(|dir| dir.join(GOG_DATA))
-            .find(|dir| dir.is_dir())
-            .and_then(|dir| GameData::new(DirSource::new(dir)).music_path());
+        let found = std::env::var_os(GOG_DIR_ENV)
+            .and_then(|dir| data_dir_of(Path::new(&dir)))
+            .and_then(|data| GameData::new(DirSource::new(data)).music_path());
         if found.is_none() {
-            eprintln!("no game data: skipped");
+            eprintln!("no ${GOG_DIR_ENV}: skipped");
         }
         found
     }

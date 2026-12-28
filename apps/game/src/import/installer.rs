@@ -14,13 +14,12 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use inno::Inno;
+use open_pod_data::{BINARY_DIR, DATA_DIR_NAME, MP3_MUSIC_FILE};
 
-use super::{BINARY_DIR, DATA_DIR, ImportError, Progress, Stage};
+use super::{ImportError, Progress, Stage};
 
 /// Where Inno Setup puts the game's folder in a destination.
 const APP_PREFIX: &str = "{app}";
-/// GOG's music file beside `DATA`.
-const MUSIC_FILE: &str = "Track02.mp3";
 /// Bytes unpacked between two progress reports.
 const COPY_BUFFER: usize = 64 * 1024;
 
@@ -88,11 +87,15 @@ fn target(destination: &str) -> Option<PathBuf> {
     match parts.as_slice() {
         [app, ..] if !app.eq_ignore_ascii_case(APP_PREFIX) => None,
         [_, rest @ ..] if rest.iter().any(|part| matches!(*part, "." | "..")) => None,
-        [_, name] if name.eq_ignore_ascii_case(MUSIC_FILE) => Some(PathBuf::from(MUSIC_FILE)),
-        [_, data, rest @ ..] if data.eq_ignore_ascii_case(DATA_DIR) && !rest.is_empty() => Some(
-            rest.iter()
-                .fold(PathBuf::from(DATA_DIR), |path, part| path.join(part)),
-        ),
+        [_, name] if name.eq_ignore_ascii_case(MP3_MUSIC_FILE) => {
+            Some(PathBuf::from(MP3_MUSIC_FILE))
+        }
+        [_, data, rest @ ..] if data.eq_ignore_ascii_case(DATA_DIR_NAME) && !rest.is_empty() => {
+            Some(
+                rest.iter()
+                    .fold(PathBuf::from(DATA_DIR_NAME), |path, part| path.join(part)),
+            )
+        }
         _ => None,
     }
 }
@@ -107,7 +110,7 @@ fn is_binary(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{files, scratch};
-    use super::super::{Imported, PART_DIR, Source, import};
+    use super::super::{Imported, PART_DIR, Source, SourceKind, import};
     use super::*;
 
     /// Environment variable that points at the folder of GOG's installers.
@@ -117,8 +120,11 @@ mod tests {
         ("setup_pod_french", "FRENCH"),
         ("setup_pod_german", "GERMAN"),
     ];
-    /// GOG's installed game folder in this repository, which the installer made.
-    const GOG_FOLDER: &str = "context/POD2_0_GOG";
+    /// Environment variable that points at GOG's installed game folder, which the English
+    /// installer made.
+    const GOG_DIR_ENV: &str = "OPEN_POD_GOG_DIR";
+    /// The installer whose files the installed folder holds.
+    const ENGLISH: &str = "ENGLISH";
 
     #[test]
     fn data_and_music_are_taken() {
@@ -157,7 +163,7 @@ mod tests {
             .flatten()
             .map(|entry| entry.path())
             .filter(|path| {
-                Source::of(path).is_some_and(|source| matches!(source, Source::Installer(_)))
+                Source::of(path).is_some_and(|source| source.kind == SourceKind::Installer)
             })
             .collect();
         installers.sort();
@@ -168,12 +174,9 @@ mod tests {
         installers
     }
 
-    /// GOG's installed game folder in this repository, which the English installer made.
+    /// GOG's installed game folder, which the English installer made.
     fn gog_folder() -> Option<PathBuf> {
-        let cwd = std::env::current_dir().ok()?;
-        cwd.ancestors()
-            .map(|dir| dir.join(GOG_FOLDER))
-            .find(|dir| dir.is_dir())
+        std::env::var_os(GOG_DIR_ENV).map(PathBuf::from)
     }
 
     /// Each installer gives `DATA` with `BINARY`, its language's texts, and the music. The
@@ -189,12 +192,20 @@ mod tests {
                 .into_owned();
             let folder = scratch("installer");
             let mut reported = None;
-            let imported = import(&Source::Installer(installer), &folder, &mut |progress| {
-                reported = Some(progress);
-                ControlFlow::Continue(())
-            })
+            let imported = import(
+                &Source::new(SourceKind::Installer, installer),
+                &folder,
+                &mut |progress| {
+                    reported = Some(progress);
+                    ControlFlow::Continue(())
+                },
+            )
             .unwrap();
-            assert_eq!(imported, Imported::Done(folder.join(DATA_DIR)), "{name}");
+            assert_eq!(
+                imported,
+                Imported::Done(folder.join(DATA_DIR_NAME)),
+                "{name}"
+            );
             assert!(!folder.join(PART_DIR).exists());
             let reported = reported.unwrap();
             assert_eq!(reported.done, reported.total, "{name}");
@@ -204,14 +215,14 @@ mod tests {
             let language = LANGUAGES
                 .iter()
                 .find(|(prefix, _)| name.starts_with(prefix))
-                .map_or("ENGLISH", |(_, language)| language);
+                .map_or(ENGLISH, |(_, language)| language);
             let texts = format!("DATA/BINARY/DICOS/{language}/");
             assert!(
                 made.keys().any(|file| file.starts_with(&texts)),
                 "{name}: {texts}"
             );
 
-            if language == "ENGLISH"
+            if language == ENGLISH
                 && let Some(gog_folder) = gog_folder()
             {
                 let gog_files = files(&gog_folder);
@@ -237,9 +248,11 @@ mod tests {
         let folder = scratch("no-installer");
         let exe = folder.join("setup.exe");
         fs::write(&exe, vec![0; 4096]).unwrap();
-        let result = import(&Source::Installer(exe), &folder, &mut |_| {
-            ControlFlow::Continue(())
-        });
+        let result = import(
+            &Source::new(SourceKind::Installer, exe),
+            &folder,
+            &mut |_| ControlFlow::Continue(()),
+        );
         assert!(
             matches!(result, Err(ImportError::Installer(_))),
             "{result:?}"

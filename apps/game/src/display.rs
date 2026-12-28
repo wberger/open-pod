@@ -7,30 +7,12 @@
 //!  borderless: the monitor's size      exclusive: the window resized, then fullscreen
 //! ```
 
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use open_pod_menu::{Antialiasing, GraphicsSettings, Resolution, VSync, WindowMode};
 use open_pod_physics::FrameSnap;
 use raylib::prelude::*;
 
+use crate::MICROS_PER_SECOND;
 use crate::cli::Cli;
-
-/// Microseconds in a second.
-const MICROS_PER_SECOND: u64 = 1_000_000;
-
-/// The refresh interval the frames are shown on, in microseconds; [`OFF_THE_REFRESH`] without
-/// V-Sync or a known refresh rate. As the swap interval it mirrors, it holds for the window.
-static REFRESH_MICROS: AtomicU64 = AtomicU64::new(OFF_THE_REFRESH);
-const OFF_THE_REFRESH: u64 = 0;
-
-/// Delta-time snapping for a race's frames, while they are shown on the refresh.
-pub(crate) fn frame_snap() -> Option<FrameSnap> {
-    match REFRESH_MICROS.load(Ordering::Relaxed) {
-        OFF_THE_REFRESH => None,
-        micros => Some(FrameSnap::new(micros)),
-    }
-}
 
 /// A step from one window state to another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,22 +49,39 @@ pub(crate) struct Display {
     applied: Option<GraphicsSettings>,
     vsync: Option<VSync>,
     fps: Option<u32>,
+    /// The antialiasing the window opened with: fixed for its life.
+    antialiasing: Antialiasing,
+    /// The refresh interval the frames are shown on, in microseconds; `None` without V-Sync or a
+    /// known refresh rate.
+    refresh_micros: Option<u64>,
     /// Where the window was before borderless.
     #[cfg(windows)]
     windowed_at: Vector2,
 }
 
 impl Display {
-    /// The window as built: windowed at `size`.
-    pub(crate) fn new(cli: &Cli, size: Resolution) -> Self {
+    /// The window as built: windowed at `size`, with `antialiasing`.
+    pub(crate) fn new(cli: &Cli, size: Resolution, antialiasing: Antialiasing) -> Self {
         Self {
             window: (WindowMode::Windowed, size),
             applied: None,
             vsync: cli.no_vsync.then_some(VSync::Off),
             fps: (cli.fps > 0).then_some(cli.fps),
+            antialiasing,
+            refresh_micros: None,
             #[cfg(windows)]
             windowed_at: Vector2::default(),
         }
+    }
+
+    /// The antialiasing the window opened with.
+    pub(crate) fn antialiasing(&self) -> Antialiasing {
+        self.antialiasing
+    }
+
+    /// Delta-time snapping for a race's frames, while they are shown on the refresh.
+    pub(crate) fn frame_snap(&self) -> Option<FrameSnap> {
+        self.refresh_micros.map(FrameSnap::new)
     }
 
     // Windows: raylib's borderless gives the window the monitor (GLFW's fullscreen), which the
@@ -148,11 +147,8 @@ impl Display {
         // (4 at 60 on 240 Hz) would stay after the limit is gone.
         glfw::swap_interval(pacing.interval);
         rl.set_target_fps(pacing.limiter);
-        let refresh_micros = match (pacing.interval, refresh) {
-            (0, _) | (_, 0) => OFF_THE_REFRESH,
-            _ => MICROS_PER_SECOND / u64::from(refresh),
-        };
-        REFRESH_MICROS.store(refresh_micros, Ordering::Relaxed);
+        self.refresh_micros =
+            (pacing.interval > 0 && refresh > 0).then(|| MICROS_PER_SECOND / u64::from(refresh));
         self.applied = Some(*settings);
     }
 }
@@ -291,19 +287,6 @@ mod glfw {
 }
 
 /// The monitor the window is on, in pixels.
-/// The antialiasing the window opened with: fixed for its life.
-static WINDOW_ANTIALIASING: OnceLock<Antialiasing> = OnceLock::new();
-
-/// Notes the antialiasing the window opens with.
-pub(crate) fn open_with(antialiasing: Antialiasing) {
-    WINDOW_ANTIALIASING.get_or_init(|| antialiasing);
-}
-
-/// The antialiasing the window opened with.
-pub(crate) fn window_antialiasing() -> Antialiasing {
-    WINDOW_ANTIALIASING.get().copied().unwrap_or_default()
-}
-
 pub(crate) fn monitor() -> Resolution {
     let monitor = get_current_monitor();
     Resolution::new(

@@ -124,7 +124,7 @@ impl Plume {
     /// One tick's drift and fade. Accelerations are all zero in the game.
     fn drift(&mut self) {
         for i in 0..PLUME_VERTICES {
-            // A settled speed stays as it is: skipping the costly x87 scaling gives the same bits.
+            // A settled speed stays as it is: skipping the costly scaling gives the same bits.
             // Every vertex settles about 40 ticks after its ring came out, unused ones start so.
             if !is_settled(self.velocities[i]) {
                 self.velocities[i] = self.velocities[i].scale(SPEED_KEPT);

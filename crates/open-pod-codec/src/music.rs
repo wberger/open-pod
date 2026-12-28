@@ -8,7 +8,7 @@ use std::path::Path;
 use ffmpeg::media;
 use ffmpeg_next as ffmpeg;
 
-use crate::{MusicError, Sound};
+use crate::{CodecError, Sound};
 
 /// A sound file being decoded.
 pub struct Music {
@@ -20,14 +20,14 @@ pub struct Music {
 
 impl Music {
     /// Opens the file's first sound stream, decoded to `rate`.
-    pub fn open(path: &Path, rate: u32) -> Result<Self, MusicError> {
+    pub fn open(path: &Path, rate: u32) -> Result<Self, CodecError> {
         ffmpeg::init()?;
         ffmpeg::util::log::set_level(ffmpeg::util::log::Level::Error);
         let input = ffmpeg::format::input(path)?;
         let stream = input
             .streams()
             .best(media::Type::Audio)
-            .ok_or(MusicError::NoSound)?;
+            .ok_or(CodecError::NoSound)?;
         let sound = Sound::open(&stream, rate)?;
         Ok(Self {
             input,
@@ -38,7 +38,7 @@ impl Music {
     }
 
     /// The next interleaved stereo frames; `None` at the end.
-    pub fn decode(&mut self) -> Result<Option<Vec<f32>>, MusicError> {
+    pub fn decode(&mut self) -> Result<Option<Vec<f32>>, CodecError> {
         loop {
             if let Some(frames) = self.decoded.pop_front() {
                 return Ok(Some(frames));

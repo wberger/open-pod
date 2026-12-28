@@ -18,7 +18,9 @@ use open_pod_menu::Action;
 use raylib::prelude::*;
 use rfd::FileDialog;
 
-use crate::import::{self, ImportError, ImportEvent, ImportJob, Imported, Progress, Stage};
+use crate::import::{
+    self, ImportError, ImportEvent, ImportJob, Imported, Progress, SourceKind, Stage,
+};
 use crate::pads::Pads;
 
 /// The canvas the screens are laid out on, scaled to the window.
@@ -31,15 +33,32 @@ const TITLE_SIZE: f32 = 28.0;
 const TEXT_SIZE: f32 = 18.0;
 const NOTE_SIZE: f32 = 14.0;
 
+/// The step's note, below its title.
+const NOTE_TOP: f32 = MARGIN + 42.0;
 /// The choices' list: where it starts, how tall a choice is.
 const LIST_TOP: f32 = 130.0;
 const ITEM_HEIGHT: f32 = 56.0;
+/// A choice's lit panel: how far it reaches past the margins, the gap below it.
+const ITEM_OVERHANG: f32 = 10.0;
+const ITEM_GAP: f32 = 6.0;
+/// A choice's label and note, below its top.
+const LABEL_OFFSET: f32 = 8.0;
+const ITEM_NOTE_OFFSET: f32 = 30.0;
+/// The failure's message: its first line above the list's top, its lines' spacing in sizes.
+const MESSAGE_RISE: f32 = 30.0;
+const LINE_SPACING: f32 = 1.4;
+/// The letters' spacing in sizes, as raylib's default font sets them.
+const LETTER_SPACING: f32 = 0.1;
 /// Where the footer's hint goes.
 const FOOTER_TOP: f32 = 368.0;
 /// The progress bars: the first one's label, the distance to the next, the bar's height.
 const BARS_TOP: f32 = 130.0;
 const BAR_SPACING: f32 = 80.0;
 const BAR_HEIGHT: f32 = 20.0;
+/// A bar below its label.
+const BAR_OFFSET: f32 = 28.0;
+/// The percentage's room at the bar's right end.
+const PERCENT_WIDTH: f32 = 40.0;
 
 /// POD's menus: rusted metal, orange stencil titles, phosphor green on black for the focus.
 const BACKGROUND: Color = Color::new(34, 20, 10, 255);
@@ -56,6 +75,7 @@ const SOURCE_NOTE: &str = "open-pod plays with the original game's data.";
 const TARGET_TITLE: &str = "Where should POD's data go?";
 const TARGET_NOTE: &str = "DATA and the music are copied there.";
 const FAILED_TITLE: &str = "That did not work";
+const IMPORT_FAILED: &str = "Import failed:";
 const CHOOSE_HINT: &str = "Arrows and Enter, or the mouse. Escape goes back.";
 const CANCEL_HINT: &str = "Escape cancels.";
 const BACK_HINT: &str = "Enter: back.";
@@ -68,56 +88,40 @@ const DIALOG_TARGET: &str = "open-pod: choose where POD's data goes";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Choice {
     Folder,
-    File(FileKind),
+    File(SourceKind),
     Quit,
 }
 
 const CHOICES: [Choice; 4] = [
     Choice::Folder,
-    Choice::File(FileKind::DiscImage),
-    Choice::File(FileKind::Installer),
+    Choice::File(SourceKind::DiscImage),
+    Choice::File(SourceKind::Installer),
     Choice::Quit,
 ];
 
-/// A file to import, as the file dialog asks for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FileKind {
-    DiscImage,
-    Installer,
+/// The file dialog's title, and its filter's name and extensions.
+fn file_dialog(kind: SourceKind) -> (&'static str, &'static str, &'static [&'static str]) {
+    match kind {
+        SourceKind::DiscImage => (
+            "open-pod: choose the disc image's cue sheet",
+            "Cue sheet",
+            &["cue", "CUE"],
+        ),
+        SourceKind::Installer => (
+            "open-pod: choose GOG's installer, setup_pod_….exe",
+            "GOG's installer",
+            &["exe", "EXE"],
+        ),
+    }
 }
 
-impl FileKind {
-    fn of(source: &import::Source) -> Self {
-        match source {
-            import::Source::DiscImage(_) => Self::DiscImage,
-            import::Source::Installer(_) => Self::Installer,
-        }
-    }
-
-    /// The file dialog's title, and its filter's name and extensions.
-    fn dialog(self) -> (&'static str, &'static str, &'static [&'static str]) {
-        match self {
-            Self::DiscImage => (
-                "open-pod: choose the disc image's cue sheet",
-                "Cue sheet",
-                &["cue", "CUE"],
-            ),
-            Self::Installer => (
-                "open-pod: choose GOG's installer, setup_pod_….exe",
-                "GOG's installer",
-                &["exe", "EXE"],
-            ),
-        }
-    }
-
-    /// The first step, with this choice in focus: where Back and Escape lead.
-    fn back(self) -> Step {
-        let focus = CHOICES
-            .iter()
-            .position(|choice| *choice == Choice::File(self))
-            .unwrap_or(0);
-        Step::Source { focus }
-    }
+/// The first step, with the choice of `kind` in focus: where Back and Escape lead.
+fn back_to(kind: SourceKind) -> Step {
+    let focus = CHOICES
+        .iter()
+        .position(|choice| *choice == Choice::File(kind))
+        .unwrap_or(0);
+    Step::Source { focus }
 }
 
 /// The import's destinations.
@@ -156,7 +160,7 @@ enum Step {
 enum Request {
     Nothing,
     PickFolder,
-    PickFile(FileKind),
+    PickFile(SourceKind),
     PickTarget(import::Source),
     Import {
         source: import::Source,
@@ -217,7 +221,7 @@ impl Wizard {
             }
             (Step::Source { .. }, Action::Escape) => Request::Quit,
             (Step::Target { source, .. }, Action::Escape) => {
-                self.step = FileKind::of(source).back();
+                self.step = back_to(source.kind);
                 Request::Nothing
             }
             (Step::Import { .. }, Action::Escape) => Request::Cancel,
@@ -255,7 +259,7 @@ impl Wizard {
                 },
                 Some(Target::Other) => Request::PickTarget(source.clone()),
                 Some(Target::Back) => {
-                    self.step = FileKind::of(source).back();
+                    self.step = back_to(source.kind);
                     Request::Nothing
                 }
                 None => Request::Nothing,
@@ -293,10 +297,15 @@ impl Wizard {
     /// The import of `source` has started.
     fn import_started(&mut self, source: &import::Source) {
         let name = source
-            .path()
+            .path
             .file_stem()
             .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
-        let stages = source.stages().iter().map(|stage| (*stage, None)).collect();
+        let stages = source
+            .kind
+            .stages()
+            .iter()
+            .map(|stage| (*stage, None))
+            .collect();
         self.step = Step::Import { name, stages };
     }
 
@@ -319,14 +328,14 @@ impl Wizard {
     ) -> Option<PathBuf> {
         match result {
             Ok(Imported::Done(data)) => return Some(data),
-            Ok(Imported::Cancelled) => self.step = FileKind::of(source).back(),
+            Ok(Imported::Cancelled) => self.step = back_to(source.kind),
             Err(error @ (ImportError::Occupied(..) | ImportError::Io(_))) => {
                 self.source_picked(source.clone());
-                self.fail(format!("Import failed: {error}"));
+                self.fail(format!("{IMPORT_FAILED} {error}"));
             }
             Err(error) => {
-                self.step = FileKind::of(source).back();
-                self.fail(format!("Import failed: {error}"));
+                self.step = back_to(source.kind);
+                self.fail(format!("{IMPORT_FAILED} {error}"));
             }
         }
         None
@@ -339,11 +348,11 @@ fn choice_item(choice: Choice) -> (String, String) {
             "An installed game folder",
             "The folder with DATA: an installed game, GOG's, or a copied CD.",
         ),
-        Choice::File(FileKind::DiscImage) => (
+        Choice::File(SourceKind::DiscImage) => (
             "A disc image (.cue/.bin)",
             "Copies DATA and the music from the image, no mounting needed.",
         ),
-        Choice::File(FileKind::Installer) => (
+        Choice::File(SourceKind::Installer) => (
             "GOG's installer (setup_pod_....exe)",
             "Unpacks DATA and the music, without installing.",
         ),
@@ -396,7 +405,7 @@ pub(crate) fn run(
 
     while !rl.window_should_close() {
         pads.poll();
-        for request in requests(rl, pads, &mut wizard) {
+        for request in apply_input(rl, pads, &mut wizard) {
             match request {
                 Request::Nothing => {}
                 Request::Quit => return Setup::Quit,
@@ -414,7 +423,7 @@ pub(crate) fn run(
                     }
                 }
                 Request::PickFile(kind) => {
-                    let (title, filter, extensions) = kind.dialog();
+                    let (title, filter, extensions) = file_dialog(kind);
                     let picked = FileDialog::new()
                         .set_title(title)
                         .add_filter(filter, extensions)
@@ -480,14 +489,14 @@ fn start_import(
             Some((job, source))
         }
         Err(error) => {
-            wizard.fail(format!("Import failed: {error}"));
+            wizard.fail(format!("{IMPORT_FAILED} {error}"));
             None
         }
     }
 }
 
-/// The frame's keys, pad buttons and clicks, as the wizard's requests.
-fn requests(rl: &RaylibHandle, pads: &Pads, wizard: &mut Wizard) -> Vec<Request> {
+/// Applies the frame's keys, pad buttons and clicks to the wizard; what it then asks of the window.
+fn apply_input(rl: &RaylibHandle, pads: &Pads, wizard: &mut Wizard) -> Vec<Request> {
     const KEYS: [(KeyboardKey, Action); 5] = [
         (KeyboardKey::KEY_UP, Action::Up),
         (KeyboardKey::KEY_DOWN, Action::Down),
@@ -536,10 +545,10 @@ fn canvas(rl: &RaylibHandle) -> (f32, Vector2) {
 /// A choice's place on the canvas.
 fn item_rect(index: usize) -> Rectangle {
     Rectangle::new(
-        MARGIN - 10.0,
+        MARGIN - ITEM_OVERHANG,
         LIST_TOP + index as f32 * ITEM_HEIGHT,
-        CANVAS_WIDTH - 2.0 * MARGIN + 20.0,
-        ITEM_HEIGHT - 6.0,
+        CANVAS_WIDTH - 2.0 * (MARGIN - ITEM_OVERHANG),
+        ITEM_HEIGHT - ITEM_GAP,
     )
 }
 
@@ -562,7 +571,7 @@ impl Painter {
         let at = self.origin + Vector2::new(x, y) * self.scale;
         let font = d.get_font_default();
         let size = size * self.scale;
-        d.draw_text_ex(&font, text, at, size, size / 10.0, color);
+        d.draw_text_ex(&font, text, at, size, size * LETTER_SPACING, color);
     }
 
     /// `rect` from the canvas to the window.
@@ -657,7 +666,7 @@ fn draw(d: &mut RaylibDrawHandle<'_>, wizard: &Wizard) {
                 .iter()
                 .enumerate()
             {
-                let y = LIST_TOP - 30.0 + index as f32 * TEXT_SIZE * 1.4;
+                let y = LIST_TOP - MESSAGE_RISE + index as f32 * TEXT_SIZE * LINE_SPACING;
                 painter.text(d, line, MARGIN, y, TEXT_SIZE, TEXT);
             }
             painter.text(d, BACK_HINT, MARGIN, FOOTER_TOP, NOTE_SIZE, NOTE);
@@ -674,7 +683,7 @@ fn draw_choices(
     note: &str,
 ) {
     painter.text(d, title, MARGIN, MARGIN, TITLE_SIZE, TITLE);
-    painter.text(d, note, MARGIN, MARGIN + 42.0, NOTE_SIZE, NOTE);
+    painter.text(d, note, MARGIN, NOTE_TOP, NOTE_SIZE, NOTE);
     for (index, (label, item_note)) in wizard.items().iter().enumerate() {
         let rect = item_rect(index);
         let color = if index == focus {
@@ -683,9 +692,16 @@ fn draw_choices(
         } else {
             TEXT
         };
-        painter.text(d, label, MARGIN, rect.y + 8.0, TEXT_SIZE, color);
+        painter.text(d, label, MARGIN, rect.y + LABEL_OFFSET, TEXT_SIZE, color);
         let item_note = Painter::fit(d, item_note, CANVAS_WIDTH - 2.0 * MARGIN, NOTE_SIZE);
-        painter.text(d, &item_note, MARGIN, rect.y + 30.0, NOTE_SIZE, NOTE);
+        painter.text(
+            d,
+            &item_note,
+            MARGIN,
+            rect.y + ITEM_NOTE_OFFSET,
+            NOTE_SIZE,
+            NOTE,
+        );
     }
     painter.text(d, CHOOSE_HINT, MARGIN, FOOTER_TOP, NOTE_SIZE, NOTE);
 }
@@ -701,13 +717,14 @@ fn draw_bar(
     let fraction = progress.map_or(0.0, |p| p.done as f32 / p.total.max(1) as f32);
     let width = CANVAS_WIDTH - 2.0 * MARGIN;
     painter.text(d, label, MARGIN, top, TEXT_SIZE, TEXT);
-    painter.lit(d, Rectangle::new(MARGIN, top + 28.0, width, BAR_HEIGHT));
+    let bar_top = top + BAR_OFFSET;
+    painter.lit(d, Rectangle::new(MARGIN, bar_top, width, BAR_HEIGHT));
     let inner = width - 4.0 * FRAME;
     painter.rect(
         d,
         Rectangle::new(
             MARGIN + 2.0 * FRAME,
-            top + 28.0 + 2.0 * FRAME,
+            bar_top + 2.0 * FRAME,
             inner * fraction,
             BAR_HEIGHT - 4.0 * FRAME,
         ),
@@ -717,7 +734,7 @@ fn draw_bar(
     painter.text(
         d,
         &percent,
-        CANVAS_WIDTH - MARGIN - 40.0,
+        CANVAS_WIDTH - MARGIN - PERCENT_WIDTH,
         top,
         TEXT_SIZE,
         TEXT,
@@ -749,8 +766,8 @@ mod tests {
     fn choices_lead_to_their_dialogs() {
         let mut wizard = Wizard::new();
         assert_eq!(wizard.act(Action::Activate), Request::PickFolder);
-        assert_eq!(wizard.choose(1), Request::PickFile(FileKind::DiscImage));
-        assert_eq!(wizard.choose(2), Request::PickFile(FileKind::Installer));
+        assert_eq!(wizard.choose(1), Request::PickFile(SourceKind::DiscImage));
+        assert_eq!(wizard.choose(2), Request::PickFile(SourceKind::Installer));
         assert_eq!(wizard.choose(3), Request::Quit);
         assert_eq!(Wizard::new().act(Action::Escape), Request::Quit);
     }
@@ -758,8 +775,8 @@ mod tests {
     #[test]
     fn file_goes_to_a_chosen_folder() {
         for (file, kind) in [
-            ("/images/POD.cue", FileKind::DiscImage),
-            ("/gog/setup_pod_2.0.0.19.exe", FileKind::Installer),
+            ("/images/POD.cue", SourceKind::DiscImage),
+            ("/gog/setup_pod_2.0.0.19.exe", SourceKind::Installer),
         ] {
             let source = import::Source::of(Path::new(file)).unwrap();
             let mut wizard = Wizard::importing(Path::new(file));
@@ -775,7 +792,7 @@ mod tests {
 
             assert_eq!(wizard.choose(other), Request::PickTarget(source));
             assert_eq!(wizard.act(Action::Escape), Request::Nothing);
-            assert_eq!(wizard.step, kind.back(), "{file}");
+            assert_eq!(wizard.step, back_to(kind), "{file}");
         }
     }
 
@@ -789,7 +806,8 @@ mod tests {
 
     #[test]
     fn import_shows_progress_and_cancels() {
-        let source = import::Source::DiscImage(PathBuf::from("/images/POD Gold.cue"));
+        let source =
+            import::Source::new(SourceKind::DiscImage, PathBuf::from("/images/POD Gold.cue"));
         let mut wizard = Wizard::new();
         wizard.import_started(&source);
         wizard.progress(progress(Stage::Data, 4));
@@ -807,12 +825,15 @@ mod tests {
 
         assert_eq!(wizard.act(Action::Escape), Request::Cancel);
         assert_eq!(wizard.import_ended(Ok(Imported::Cancelled), &source), None);
-        assert_eq!(wizard.step, FileKind::DiscImage.back());
+        assert_eq!(wizard.step, back_to(SourceKind::DiscImage));
     }
 
     #[test]
     fn installer_unpacks_in_one_stage() {
-        let source = import::Source::Installer(PathBuf::from("/gog/setup_pod_2.0.0.19.exe"));
+        let source = import::Source::new(
+            SourceKind::Installer,
+            PathBuf::from("/gog/setup_pod_2.0.0.19.exe"),
+        );
         let mut wizard = Wizard::new();
         wizard.import_started(&source);
         wizard.progress(progress(Stage::Unpacking, 7));
@@ -827,7 +848,7 @@ mod tests {
 
     #[test]
     fn finished_import_gives_the_data() {
-        let source = import::Source::DiscImage(PathBuf::from("/images/POD.cue"));
+        let source = import::Source::new(SourceKind::DiscImage, PathBuf::from("/images/POD.cue"));
         let mut wizard = Wizard::new();
         wizard.import_started(&source);
         let data = PathBuf::from("/games/POD/DATA");
@@ -840,8 +861,11 @@ mod tests {
     /// A folder that cannot take the data leads back to the destinations, a bad file to the start.
     #[test]
     fn failures_go_back_to_their_step() {
-        let source = import::Source::Installer(PathBuf::from("/gog/setup_pod_2.0.0.19.exe"));
-        let mut wizard = Wizard::importing(source.path());
+        let source = import::Source::new(
+            SourceKind::Installer,
+            PathBuf::from("/gog/setup_pod_2.0.0.19.exe"),
+        );
+        let mut wizard = Wizard::importing(&source.path);
         let target = wizard.step.clone();
         wizard.import_started(&source);
         let occupied = ImportError::Occupied(PathBuf::from("/games"), "DATA");
@@ -855,7 +879,7 @@ mod tests {
         wizard.import_started(&source);
         wizard.import_ended(Err(ImportError::NotPodInstaller), &source);
         wizard.act(Action::Escape);
-        assert_eq!(wizard.step, FileKind::Installer.back());
+        assert_eq!(wizard.step, back_to(SourceKind::Installer));
     }
 
     #[test]

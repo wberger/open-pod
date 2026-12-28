@@ -116,6 +116,9 @@ mod tests {
 
     use super::*;
 
+    /// The bar of a race loaded.
+    const FULL: LoadingBar = LoadingBar::Loaded { done: 1, parts: 1 };
+
     fn fonts() -> Option<HudFonts> {
         let data = GameData::new(DirSource::new(locate_data_dir(None)?));
         Some(HudFonts::new(&data.load_menu_fonts().ok()?))
@@ -138,10 +141,10 @@ mod tests {
             drawn_width(&loading_frame(late, bar, None, &fonts))
         };
         assert_eq!(width(0), 0);
-        assert_eq!(width(3), 456 * 3 / 7);
-        assert_eq!(width(7), 456);
+        assert_eq!(width(3), FULL_WIDTH as i32 * 3 / 7);
+        assert_eq!(width(7), FULL_WIDTH as i32);
         // A part too many fills no further.
-        assert_eq!(width(8), 456);
+        assert_eq!(width(8), FULL_WIDTH as i32);
 
         let bar = LoadingBar::Loaded { done: 1, parts: 2 };
         let half = loading_frame(late, bar, None, &fonts);
@@ -154,12 +157,7 @@ mod tests {
     fn the_waiting_text_blinks_centred() {
         let Some(fonts) = fonts() else { return };
         let text = "WAITING";
-        let shown = loading_frame(
-            0,
-            LoadingBar::Loaded { done: 1, parts: 1 },
-            Some(text),
-            &fonts,
-        );
+        let shown = loading_frame(0, FULL, Some(text), &fonts);
         let [drawn] = shown.texts.as_slice() else {
             panic!("one text expected");
         };
@@ -172,33 +170,18 @@ mod tests {
         assert_eq!(drawn.y, WAIT_Y);
 
         assert_eq!(
-            loading_frame(
-                BLINK_MS,
-                LoadingBar::Loaded { done: 1, parts: 1 },
-                Some(text),
-                &fonts
-            )
-            .texts
-            .len(),
-            0
-        );
-        assert_eq!(
-            loading_frame(
-                2 * BLINK_MS,
-                LoadingBar::Loaded { done: 1, parts: 1 },
-                Some(text),
-                &fonts
-            )
-            .texts
-            .len(),
-            1
-        );
-        assert_eq!(
-            loading_frame(0, LoadingBar::Loaded { done: 1, parts: 1 }, None, &fonts)
+            loading_frame(BLINK_MS, FULL, Some(text), &fonts)
                 .texts
                 .len(),
             0
         );
+        assert_eq!(
+            loading_frame(2 * BLINK_MS, FULL, Some(text), &fonts)
+                .texts
+                .len(),
+            1
+        );
+        assert_eq!(loading_frame(0, FULL, None, &fonts).texts.len(), 0);
     }
 
     #[test]

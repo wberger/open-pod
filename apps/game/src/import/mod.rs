@@ -23,49 +23,58 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
+use open_pod_codec::CodecError;
+use open_pod_data::{DATA_DIR_NAME, FLAC_MUSIC_FILE, MP3_MUSIC_FILE};
 use open_pod_disc::DiscError;
-use open_pod_music::MusicError;
 
 /// The folder an import fills before it is complete.
 const PART_DIR: &str = "open-pod-import.part";
-/// The game's data folder, and what shows it is POD's.
-const DATA_DIR: &str = "DATA";
-const BINARY_DIR: &str = "BINARY";
 /// What an import may make beside `DATA`: the disc's music encoded, or GOG's file.
-const MUSIC_FILES: [&str; 2] = ["Track02.flac", "Track02.mp3"];
+const MUSIC_FILES: [&str; 2] = [FLAC_MUSIC_FILE, MP3_MUSIC_FILE];
+
+/// A file the game's data comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SourceKind {
+    /// A disc image's cue sheet.
+    DiscImage,
+    /// GOG's installer, `setup_pod_*.exe`.
+    Installer,
+}
+
+impl SourceKind {
+    /// The stages its import goes through, in order.
+    pub(crate) fn stages(self) -> &'static [Stage] {
+        match self {
+            Self::DiscImage => &[Stage::Data, Stage::Music],
+            Self::Installer => &[Stage::Unpacking],
+        }
+    }
+}
 
 /// Where the game's data comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Source {
-    /// A disc image's cue sheet.
-    DiscImage(PathBuf),
-    /// GOG's installer, `setup_pod_*.exe`.
-    Installer(PathBuf),
+pub(crate) struct Source {
+    pub(crate) kind: SourceKind,
+    pub(crate) path: PathBuf,
 }
 
 impl Source {
+    pub(crate) fn new(kind: SourceKind, path: impl Into<PathBuf>) -> Self {
+        Self {
+            kind,
+            path: path.into(),
+        }
+    }
+
     /// The source a file is, by its extension: `.cue` or `.exe`.
     pub(crate) fn of(path: &Path) -> Option<Self> {
         let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-        match extension.as_str() {
-            "cue" => Some(Self::DiscImage(path.to_path_buf())),
-            "exe" => Some(Self::Installer(path.to_path_buf())),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn path(&self) -> &Path {
-        match self {
-            Self::DiscImage(path) | Self::Installer(path) => path,
-        }
-    }
-
-    /// The stages its import goes through, in order.
-    pub(crate) fn stages(&self) -> &'static [Stage] {
-        match self {
-            Self::DiscImage(_) => &[Stage::Data, Stage::Music],
-            Self::Installer(_) => &[Stage::Unpacking],
-        }
+        let kind = match extension.as_str() {
+            "cue" => SourceKind::DiscImage,
+            "exe" => SourceKind::Installer,
+            _ => return None,
+        };
+        Some(Self::new(kind, path))
     }
 }
 
@@ -102,7 +111,7 @@ pub(crate) enum ImportError {
     #[error("installer: {0}")]
     Installer(#[from] inno::error::InnoError),
     #[error("music: {0}")]
-    Music(#[from] MusicError),
+    Codec(#[from] CodecError),
     #[error("{0}")]
     Io(#[from] std::io::Error),
 }
@@ -122,7 +131,7 @@ pub(crate) fn import(
     folder: &Path,
     progress: &mut impl FnMut(Progress) -> ControlFlow<()>,
 ) -> Result<Imported, ImportError> {
-    for name in std::iter::once(DATA_DIR).chain(MUSIC_FILES) {
+    for name in std::iter::once(DATA_DIR_NAME).chain(MUSIC_FILES) {
         if holds(folder, name)? {
             return Err(ImportError::Occupied(folder.to_path_buf(), name));
         }
@@ -133,9 +142,9 @@ pub(crate) fn import(
         fs::remove_dir_all(&part)?;
     }
 
-    let result = match source {
-        Source::DiscImage(cue) => disc::fill(cue, &part, progress),
-        Source::Installer(exe) => installer::fill(exe, &part, progress),
+    let result = match source.kind {
+        SourceKind::DiscImage => disc::fill(&source.path, &part, progress),
+        SourceKind::Installer => installer::fill(&source.path, &part, progress),
     };
     if !matches!(result, Ok(ControlFlow::Continue(()))) {
         // Cancelled or failed: nothing half done stays.
@@ -149,7 +158,7 @@ pub(crate) fn import(
         fs::rename(entry.path(), folder.join(entry.file_name()))?;
     }
     fs::remove_dir(&part)?;
-    Ok(Imported::Done(folder.join(DATA_DIR)))
+    Ok(Imported::Done(folder.join(DATA_DIR_NAME)))
 }
 
 /// `folder` has an entry `name`, in any case: Windows and macOS would take it for the same.
@@ -268,11 +277,11 @@ pub(crate) mod tests {
         let source = |name: &str| Source::of(Path::new(name));
         assert_eq!(
             source("/a/POD.CUE"),
-            Some(Source::DiscImage("/a/POD.CUE".into()))
+            Some(Source::new(SourceKind::DiscImage, "/a/POD.CUE"))
         );
         assert_eq!(
             source("setup_pod_2.0.0.19.exe"),
-            Some(Source::Installer("setup_pod_2.0.0.19.exe".into()))
+            Some(Source::new(SourceKind::Installer, "setup_pod_2.0.0.19.exe"))
         );
         assert_eq!(source("POD.bin"), None);
         assert_eq!(source("POD"), None);
@@ -284,7 +293,7 @@ pub(crate) mod tests {
         for name in ["data", "TRACK02.FLAC", "track02.mp3"] {
             let folder = scratch("occupied");
             fs::create_dir_all(folder.join(name)).unwrap();
-            let source = Source::DiscImage(folder.join("x.cue"));
+            let source = Source::new(SourceKind::DiscImage, folder.join("x.cue"));
             let result = import(&source, &folder, &mut |_| ControlFlow::Continue(()));
             assert!(matches!(result, Err(ImportError::Occupied(..))), "{name}");
             assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);

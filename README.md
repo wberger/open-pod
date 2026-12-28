@@ -390,7 +390,7 @@ crates/open-pod-hud      the in-race HUD, as text draws
 crates/open-pod-frame    what the front end draws, and the split screen's layout
 crates/open-pod-menu     the front end: the original menus as draws
 crates/open-pod-video    the game's films through FFmpeg
-crates/open-pod-music    sound through FFmpeg: the films' and the music's; CD audio to FLAC
+crates/open-pod-codec    sound through FFmpeg: the films' and the music's; CD audio to FLAC
 crates/open-pod-disc     CD images without mounting: cue sheet, ISO 9660, CD audio
 crates/open-pod-net      network races: messages, the UDP link, lockstep with rollback
 crates/open-pod-iroh     network races over the internet through iroh

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The POD discs' images, one folder each with its cue sheet: skipped without them.
 
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 
 use open_pod_disc::{Disc, EntryKind};
@@ -53,7 +54,8 @@ fn images_hold_data_and_music() {
         // The last file: its data ends where its extent says.
         let (_, file) = files.last().unwrap();
         let mut copied = Vec::new();
-        iso.copy(file, &mut copied, &mut |_| {}).unwrap();
+        let flow = iso.copy(file, &mut copied, &mut |_| ControlFlow::Continue(()));
+        assert_eq!(flow.unwrap(), ControlFlow::Continue(()));
         assert_eq!(copied.len(), file.extent.size as usize);
     }
 }

@@ -16,6 +16,22 @@ use std::mem::size_of_val;
 use raylib::core::shaders::ShaderV;
 use raylib::prelude::*;
 
+/// A uniform's value whose bytes are the value, without padding or pointers: numbers, and
+/// arrays and `repr(C)` vectors of one number type. Not `&[i32]`, raylib's sampler array, whose
+/// bytes are a pointer. Implemented only here, for the types below.
+pub(crate) trait PlainUniform: ShaderV + Copy {}
+
+macro_rules! plain_uniforms {
+    ($($ty:ty),* $(,)?) => {$(
+        impl PlainUniform for $ty {}
+    )*};
+}
+
+plain_uniforms!(
+    i32, f32, Vector2, Vector3, Vector4, [i32; 2], [i32; 3], [i32; 4], [f32; 2], [f32; 3],
+    [f32; 4],
+);
+
 /// The values last uploaded to one program's uniforms, by location.
 #[derive(Debug, Default)]
 pub(crate) struct UniformCache {
@@ -57,17 +73,16 @@ pub(crate) struct Uniforms<'a> {
 }
 
 impl Uniforms<'_> {
-    pub(crate) fn set<S: ShaderV + Copy>(&mut self, location: i32, value: S) {
+    pub(crate) fn set<S: PlainUniform>(&mut self, location: i32, value: S) {
         self.set_v(location, std::slice::from_ref(&value));
     }
 
-    /// An array uniform. `S` must have no padding bytes: its bytes are compared (the uniform
-    /// types here are `i32`, `f32` and arrays or vectors of them).
-    pub(crate) fn set_v<S: ShaderV + Copy>(&mut self, location: i32, values: &[S]) {
+    /// An array uniform; its bytes are compared with the last upload's.
+    pub(crate) fn set_v<S: PlainUniform>(&mut self, location: i32, values: &[S]) {
         if location < 0 || values.is_empty() {
             return;
         }
-        // SAFETY: `values` is a live slice of plain numbers without padding, read as bytes.
+        // SAFETY: `values` is a live slice of `PlainUniform`s, without padding, read as bytes.
         #[allow(unsafe_code)]
         let bytes = unsafe {
             std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), size_of_val(values))

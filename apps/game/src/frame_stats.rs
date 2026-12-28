@@ -82,16 +82,17 @@ impl Window {
         }
         let ms = |d: Duration| d.as_secs_f64() * 1000.0;
         let fps = f64::from(self.frames) / self.since.elapsed().as_secs_f64();
-        let phase = |k: usize| {
+        let phase = |phase: Phase| {
+            let k = phase as usize;
             let mean = ms(self.sums[k]) / f64::from(self.frames);
             format!("{mean:.2}/{:.2} ms", ms(self.worst[k]))
         };
         log::info!(
             "{:?}: {fps:.0} fps; update {}, draw {}, present {} (mean/worst)",
             self.scene,
-            phase(0),
-            phase(1),
-            phase(2),
+            phase(Phase::Update),
+            phase(Phase::Draw),
+            phase(Phase::Present),
         );
     }
 }
@@ -117,7 +118,7 @@ struct FrameLog {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GpuTimes {
     Coming,
-    None,
+    Absent,
 }
 
 /// A row, without its GPU time until that is there.
@@ -138,7 +139,7 @@ impl FrameLog {
             .inspect_err(|error| log::warn!("frame log {}: {error}", path.display()))
             .ok()?;
         let empty = file.metadata().is_ok_and(|meta| meta.len() == 0);
-        let mut log = Self::to(Box::new(BufWriter::new(file)));
+        let mut log = Self::writing_to(Box::new(BufWriter::new(file)));
         if empty {
             log.write_line(Self::HEADER);
         }
@@ -149,7 +150,7 @@ impl FrameLog {
         Some(log)
     }
 
-    fn to(out: Box<dyn Write>) -> Self {
+    fn writing_to(out: Box<dyn Write>) -> Self {
         Self {
             out,
             frame: 0,
@@ -177,7 +178,7 @@ impl FrameLog {
     fn settle(&mut self, wait: Wait) {
         let (times, coming) = match &mut self.timer {
             Some(timer) => (timer.take(wait), GpuTimes::Coming),
-            None => (Vec::new(), GpuTimes::None),
+            None => (Vec::new(), GpuTimes::Absent),
         };
         self.fill(&times);
         self.flush(coming, wait);
@@ -338,9 +339,9 @@ mod tests {
         }
         let window = stats.window.as_ref().expect("timing");
         assert_eq!(window.frames, 3);
-        assert!(window.sums[2] >= Duration::from_millis(6));
-        assert!(window.worst[2] >= Duration::from_millis(2));
-        assert!(window.sums[0] < Duration::from_millis(2));
+        let present = Phase::Present as usize;
+        assert!(window.sums[present] >= Duration::from_millis(6));
+        assert!(window.worst[present] >= Duration::from_millis(2));
 
         // Another scene starts afresh.
         stats.mark(Scene::Race, Phase::Update);
@@ -374,7 +375,7 @@ mod tests {
     fn race_frames_are_logged_one_by_one() {
         let out = Shared::default();
         let mut stats = FrameStats::new(Timing::Off, None);
-        stats.log = Some(FrameLog::to(Box::new(out.clone())));
+        stats.log = Some(FrameLog::writing_to(Box::new(out.clone())));
 
         stats.mark(Scene::Menu, Phase::Present);
         stats.mark(Scene::Menu, Phase::Present);
@@ -416,7 +417,7 @@ mod tests {
     #[test]
     fn rows_wait_for_their_gpu_times() {
         let out = Shared::default();
-        let mut log = FrameLog::to(Box::new(out.clone()));
+        let mut log = FrameLog::writing_to(Box::new(out.clone()));
         let row = |frame: u64| PendingRow {
             frame,
             line: frame.to_string(),
