@@ -7,7 +7,7 @@
 //!  borderless: the monitor's size      exclusive: the window resized, then fullscreen
 //! ```
 
-use open_pod_menu::{Antialiasing, GraphicsSettings, Resolution, VSync, WindowMode};
+use open_pod_menu::{GraphicsSettings, Resolution, VSync, WindowMode};
 use open_pod_physics::FrameSnap;
 use raylib::prelude::*;
 
@@ -49,8 +49,6 @@ pub(crate) struct Display {
     applied: Option<GraphicsSettings>,
     vsync: Option<VSync>,
     fps: Option<u32>,
-    /// The antialiasing the window opened with: fixed for its life.
-    antialiasing: Antialiasing,
     /// The refresh interval the frames are shown on, in microseconds; `None` without V-Sync or a
     /// known refresh rate.
     refresh_micros: Option<u64>,
@@ -60,23 +58,17 @@ pub(crate) struct Display {
 }
 
 impl Display {
-    /// The window as built: windowed at `size`, with `antialiasing`.
-    pub(crate) fn new(cli: &Cli, size: Resolution, antialiasing: Antialiasing) -> Self {
+    /// The window as built: windowed at `size`.
+    pub(crate) fn new(cli: &Cli, size: Resolution) -> Self {
         Self {
             window: (WindowMode::Windowed, size),
             applied: None,
             vsync: cli.no_vsync.then_some(VSync::Off),
             fps: (cli.fps > 0).then_some(cli.fps),
-            antialiasing,
             refresh_micros: None,
             #[cfg(windows)]
             windowed_at: Vector2::default(),
         }
-    }
-
-    /// The antialiasing the window opened with.
-    pub(crate) fn antialiasing(&self) -> Antialiasing {
-        self.antialiasing
     }
 
     /// Delta-time snapping for a race's frames, while they are shown on the refresh.

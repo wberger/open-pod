@@ -110,19 +110,17 @@ fn is_binary(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{files, scratch};
+    use open_pod_data::{GOG_DIR_ENV, INSTALLERS_DIR_ENV};
+
     use super::super::{Imported, PART_DIR, Source, SourceKind, import};
     use super::*;
 
-    /// Environment variable that points at the folder of GOG's installers.
-    const INSTALLERS_DIR_ENV: &str = "OPEN_POD_INSTALLERS_DIR";
     /// The installers of other languages than English, by their names' start.
     const LANGUAGES: [(&str, &str); 2] = [
         ("setup_pod_french", "FRENCH"),
         ("setup_pod_german", "GERMAN"),
     ];
     /// Environment variable that points at GOG's installed game folder, which the English
-    /// installer made.
-    const GOG_DIR_ENV: &str = "OPEN_POD_GOG_DIR";
     /// The installer whose files the installed folder holds.
     const ENGLISH: &str = "ENGLISH";
 

@@ -10,5 +10,8 @@ publish.workspace = true
 [dependencies]
 thiserror.workspace = true
 
+[dev-dependencies]
+open-pod-data.workspace = true
+
 [lints]
 workspace = true

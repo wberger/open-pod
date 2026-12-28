@@ -99,18 +99,13 @@ const CHOICES: [Choice; 4] = [
     Choice::Quit,
 ];
 
-/// The file dialog's title, and its filter's name and extensions.
-fn file_dialog(kind: SourceKind) -> (&'static str, &'static str, &'static [&'static str]) {
+/// The file dialog's title and its filter's name.
+fn file_dialog(kind: SourceKind) -> (&'static str, &'static str) {
     match kind {
-        SourceKind::DiscImage => (
-            "open-pod: choose the disc image's cue sheet",
-            "Cue sheet",
-            &["cue", "CUE"],
-        ),
+        SourceKind::DiscImage => ("open-pod: choose the disc image's cue sheet", "Cue sheet"),
         SourceKind::Installer => (
             "open-pod: choose GOG's installer, setup_pod_….exe",
             "GOG's installer",
-            &["exe", "EXE"],
         ),
     }
 }
@@ -423,10 +418,13 @@ pub(crate) fn run(
                     }
                 }
                 Request::PickFile(kind) => {
-                    let (title, filter, extensions) = file_dialog(kind);
+                    let (title, filter) = file_dialog(kind);
+                    // In both cases: some systems' dialogs match them exactly.
+                    let extension = kind.extension();
+                    let extensions = [extension.to_owned(), extension.to_ascii_uppercase()];
                     let picked = FileDialog::new()
                         .set_title(title)
-                        .add_filter(filter, extensions)
+                        .add_filter(filter, &extensions)
                         .pick_file();
                     match picked
                         .as_deref()

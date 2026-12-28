@@ -67,9 +67,11 @@ const CREDIT_PAGES: &str = "CREDITS.BVB";
 pub const MP3_MUSIC_FILE: &str = "Track02.mp3";
 /// The same as FLAC, which a disc image's import makes.
 pub const FLAC_MUSIC_FILE: &str = "Track02.flac";
+/// The same as a wave file.
+pub const WAVE_MUSIC_FILE: &str = "Track02.wav";
 /// The music as GOG's `glide2x.dll` plays it: a wave file first, then an MP3. Between them the
 /// FLAC.
-const MUSIC_FILES: [&str; 3] = ["Track02.wav", FLAC_MUSIC_FILE, MP3_MUSIC_FILE];
+const MUSIC_FILES: [&str; 3] = [WAVE_MUSIC_FILE, FLAC_MUSIC_FILE, MP3_MUSIC_FILE];
 
 /// A language with texts on the CD.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

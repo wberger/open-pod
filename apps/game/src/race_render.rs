@@ -51,7 +51,7 @@ impl GpuTrails {
     /// Uploads `trails` when they changed: comparing is far cheaper than converting, and most
     /// marks lie still. What shows nothing is not drawn and needs none.
     fn update(&mut self, trails: VisibleTrails<'_>) {
-        let changed = self.uploaded.refresh(trails);
+        let changed = self.uploaded.update(trails);
         if let Some(marks) = changed.marks {
             self.skid_marks
                 .set_positions(&trail_positions(mark_quads(marks)));

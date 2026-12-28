@@ -4,12 +4,9 @@
 use std::path::{Path, PathBuf};
 
 use open_pod_codec::Music;
-use open_pod_data::{DirSource, GameData, data_dir_of};
+use open_pod_data::{DirSource, GOG_DIR_ENV, GameData, data_dir_of};
 
 const RATE: u32 = 48_000;
-
-/// Environment variable that points at GOG's installed game folder, with `Track02.mp3`.
-const GOG_DIR_ENV: &str = "OPEN_POD_GOG_DIR";
 
 fn music_path() -> Option<PathBuf> {
     let found = std::env::var_os(GOG_DIR_ENV)

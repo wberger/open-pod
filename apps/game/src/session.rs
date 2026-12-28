@@ -494,7 +494,7 @@ impl Session {
         // everywhere.
         self.tick_countdown();
         for (human, car) in self.humans.iter_mut().zip(&self.cars) {
-            human.trails.refresh_from(car);
+            human.trails.update_from_car(car);
         }
         // A resimulated tick's are laid already.
         if run == TickRun::First {

@@ -276,7 +276,7 @@ impl FrontEnd {
     }
 
     /// A label in its frame: centred on the frame's middle row, aligned in its width.
-    fn label(&self, option: &MenuOption, text: &str) -> Option<TextDraw> {
+    pub(crate) fn label(&self, option: &MenuOption, text: &str) -> Option<TextDraw> {
         let size = match option.label.size {
             0 => TextSize::Full,
             1 => TextSize::Half,

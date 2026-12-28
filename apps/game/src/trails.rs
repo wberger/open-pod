@@ -35,21 +35,23 @@ pub(crate) struct CachedTrails {
     smoke: Option<TyreSmoke>,
 }
 
+/// The parts of [`CachedTrails`] an update changed that still show.
+pub(crate) type ChangedTrails<'a> = VisibleTrails<'a>;
+
 impl CachedTrails {
     /// Caches what of `car`'s trails shows.
-    pub(crate) fn refresh_from(&mut self, car: &Car) {
-        self.refresh(VisibleTrails::new(
+    pub(crate) fn update_from_car(&mut self, car: &Car) {
+        self.update(VisibleTrails::new(
             car.skid_marks.as_ref(),
             car.smoke.as_ref(),
         ));
     }
 
-    /// Caches `now`, each part copied only when stale, which marks rarely are. Returns the parts
-    /// that changed and still show.
-    pub(crate) fn refresh(&mut self, now: VisibleTrails<'_>) -> VisibleTrails<'_> {
+    /// Caches `now`, each part copied only when stale, which marks rarely are.
+    pub(crate) fn update(&mut self, now: VisibleTrails<'_>) -> ChangedTrails<'_> {
         let marks = refresh_cache(&mut self.marks, now.marks);
         let smoke = refresh_cache(&mut self.smoke, now.smoke);
-        VisibleTrails {
+        ChangedTrails {
             marks: self.marks.as_ref().filter(|_| marks),
             smoke: self.smoke.as_ref().filter(|_| smoke),
         }

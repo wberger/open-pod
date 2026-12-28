@@ -4,10 +4,8 @@
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 
+use open_pod_data::IMAGES_DIR_ENV;
 use open_pod_disc::{Disc, EntryKind};
-
-/// Environment variable that points at the folder of the disc images.
-const IMAGES_DIR_ENV: &str = "OPEN_POD_IMAGES_DIR";
 
 /// The cue sheets in the images' folders.
 fn cue_sheets() -> Vec<PathBuf> {

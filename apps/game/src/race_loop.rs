@@ -3,7 +3,7 @@
 //! the records saved.
 
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use open_pod_data::{DirSource, GameData, TrackRef};
@@ -16,7 +16,7 @@ use open_pod_hud::ModeWord;
 use open_pod_input::Bindings;
 use open_pod_menu::CarFinish;
 use open_pod_menu::codes::Code;
-use open_pod_menu::{Outcome, Split};
+use open_pod_menu::{LoadingBar, Outcome, Split};
 use open_pod_physics::{DamageMode, Input, RunKind};
 use raylib::prelude::*;
 
@@ -41,8 +41,8 @@ use crate::session::{PLAYER, RecordsLock, Session, ViewSwitch};
 use crate::speakers::{RaceSound, Speakers};
 use crate::track_audio::TrackSounds;
 use crate::{
-    Escape, MICROS_PER_SECOND, RaceEnd, RaceMode, RaceSetup, ghosts, grid, hud, input, menus,
-    net_race, race_render, race_start,
+    Escape, RaceEnd, RaceMode, RaceSetup, ghosts, grid, hud, input, menus, net_race, race_render,
+    race_start,
 };
 
 /// What lasts beside the window from race to race: the sound out, the pads in, what the
@@ -160,7 +160,7 @@ fn pause(
 ) -> Result<Option<RaceEnd>> {
     let speakers = peripherals.speakers;
     speakers.set_race(RaceSound::Held);
-    let outcome = menus.pause(rl, thread, data, peripherals.pads, &mut peripherals.display)?;
+    let outcome = menus.pause(rl, thread, data, peripherals)?;
     speakers.set_race(RaceSound::Playing);
     Ok(match outcome {
         Some(Outcome::Resume | Outcome::Race(_) | Outcome::Demo(_)) => None,
@@ -408,17 +408,14 @@ impl LoadingPart {
         Self::Session,
     ];
 
-    /// The parts loaded once this one is.
-    fn done(self) -> u32 {
-        Self::ALL
-            .iter()
-            .position(|&part| part == self)
-            .map_or(0, |index| index as u32 + 1)
+    /// The parts loaded once this one is: its place in [`Self::ALL`], from 1.
+    const fn done(self) -> u32 {
+        self as u32 + 1
     }
 }
 
 /// The parts of a race's loading.
-pub(crate) const LOADING_PARTS: u32 = LoadingPart::ALL.len() as u32;
+const LOADING_PARTS: u32 = LoadingPart::ALL.len() as u32;
 
 /// The loading screen's bar up to `part`, when it is shown.
 fn step_loading(
@@ -429,7 +426,11 @@ fn step_loading(
     part: LoadingPart,
 ) {
     if let (Some(menus), Some(loading)) = (menus, loading) {
-        menus.show_loaded(rl, thread, loading, part.done());
+        let bar = LoadingBar::Loaded {
+            done: part.done(),
+            parts: LOADING_PARTS,
+        };
+        menus.show_loading(rl, thread, loading, bar);
     }
 }
 
@@ -442,14 +443,11 @@ fn race_to_the_end(
     mut loading: Option<&mut Loading>,
 ) -> Result<RaceEnd> {
     let mut restart_held = false;
-    let mut first = true;
+    let mut race = RaceLoop::start(host, lineup, loading.as_deref_mut())?;
     loop {
-        // A restart loads nothing: the loading screen stays away.
-        let shown = if first { loading.as_deref_mut() } else { None };
-        first = false;
-        let mut race = RaceLoop::start(host, lineup, shown)?;
         match race.run(host, renderer, loading.as_deref(), &mut restart_held)? {
-            Stop::Restart => {}
+            // A restart loads nothing: the loading screen stays away.
+            Stop::Restart => race = RaceLoop::start(host, lineup, None)?,
             Stop::End(end) => {
                 let speakers = host.peripherals.speakers;
                 let (session, hud) = (&mut race.session, &race.hud);
@@ -716,9 +714,8 @@ impl RaceLoop {
         }
         renderer.update_trails(&self.session);
         self.hud.update(&mut self.session, frame_micros);
-        renderer
-            .rear
-            .step(frame_micros as f32 / MICROS_PER_SECOND as f32);
+        let frame = Duration::from_micros(frame_micros);
+        renderer.rear.step(frame.as_secs_f32());
         None
     }
 
@@ -1033,7 +1030,7 @@ mod tests {
         assert!(attack_records(&track, &race, RunKind::Race).is_none());
     }
 
-    /// Each part fills the bar a step further; the last fills it.
+    /// `ALL` lists the parts in their order: each fills the bar a step further, the last fills it.
     #[test]
     fn loading_parts_step_the_bar_in_order() {
         let done: Vec<u32> = LoadingPart::ALL.iter().map(|part| part.done()).collect();

@@ -35,6 +35,7 @@ use crate::frame_stats::{FrameStats, Phase, Scene};
 use crate::hud::GameHud;
 use crate::net::DataDigest;
 use crate::pads::Pads;
+use crate::race_loop::Peripherals;
 use crate::session::Session;
 use crate::speakers::{SoundOutput, Speakers};
 use crate::{RaceMode, RaceSetup, SecondPlayer};
@@ -61,12 +62,11 @@ const KILOMETRE: u32 = 1000;
 /// The text waiting for the other machines.
 const WAIT_KEY: &str = "WAITOP";
 
-/// The loading screen, shown since `opened`, with `done` of the race's
-/// [`LOADING_PARTS`](crate::race_loop::LOADING_PARTS) loaded.
+/// The loading screen, shown since `opened`, its bar as far as the race has loaded.
 pub(crate) struct Loading {
     opened: Instant,
     waiting: String,
-    done: u32,
+    bar: LoadingBar,
 }
 
 /// A championship race's cars: the humans' by file, then the rivals' by place in the
@@ -82,7 +82,7 @@ pub(crate) struct GridCars<'a> {
 enum LoadingShown {
     /// The bar as far as loaded.
     Loading,
-    /// The bar full, the others still loading.
+    /// The bar as loaded, full by then; the others still loading.
     LoadedWaiting,
     /// The bar empty, the others still picking: the meeting before the load.
     Meeting,
@@ -177,7 +177,7 @@ impl Menus {
         cli: &Cli,
         settings: Settings,
         speakers: &Speakers,
-        window: Antialiasing,
+        window_antialiasing: Antialiasing,
     ) -> Result<Self> {
         let menus = data.load_menus()?;
         let font_file = data.load_menu_fonts()?;
@@ -235,7 +235,7 @@ impl Menus {
         let assets = asset_groups(data, &catalog);
         let mut front_end = FrontEnd::new(&menus, fonts, catalog, settings.clone(), start)
             .with_monitor(crate::display::monitor())
-            .with_window_antialiasing(window)
+            .with_window_antialiasing(window_antialiasing)
             .with_assets(assets);
         if let Some(menu) = cli.menu {
             front_end.open(MenuId::from(menu));
@@ -290,10 +290,9 @@ impl Menus {
         rl: &mut RaylibHandle,
         thread: &RaylibThread,
         data: &GameData<S>,
-        pads: &mut Pads,
-        display: &mut Display,
+        peripherals: &mut Peripherals<'_>,
     ) -> Result<Option<Outcome>> {
-        self.frames(rl, thread, data, pads, display)
+        self.frames(rl, thread, data, peripherals.pads, &mut peripherals.display)
     }
 
     /// A session's race waits for every machine's cars and the host's start: the network's
@@ -608,11 +607,10 @@ impl Menus {
         rl: &mut RaylibHandle,
         thread: &RaylibThread,
         data: &GameData<S>,
-        pads: &mut Pads,
-        display: &mut Display,
+        peripherals: &mut Peripherals<'_>,
     ) -> Result<Option<Outcome>> {
         self.front_end.pause();
-        self.run(rl, thread, data, pads, display)
+        self.run(rl, thread, data, peripherals)
     }
 
     /// Back from a race: its results, or the main menu.
@@ -651,21 +649,21 @@ impl Menus {
         let loading = Loading {
             opened: Instant::now(),
             waiting,
-            done: 0,
+            bar: LoadingBar::Empty,
         };
         self.draw_loading(rl, thread, &loading, LoadingShown::Loading);
         Ok(loading)
     }
 
-    /// `done` of the race's parts are loaded: the bar that far.
-    pub(crate) fn show_loaded(
+    /// The race loaded as far as `bar` shows.
+    pub(crate) fn show_loading(
         &mut self,
         rl: &mut RaylibHandle,
         thread: &RaylibThread,
         loading: &mut Loading,
-        done: u32,
+        bar: LoadingBar,
     ) {
-        loading.done = done;
+        loading.bar = bar;
         self.draw_loading(rl, thread, loading, LoadingShown::Loading);
     }
 
@@ -687,16 +685,9 @@ impl Menus {
         shown: LoadingShown,
     ) {
         let waiting = Some(loading.waiting.as_str());
-        let parts = crate::race_loop::LOADING_PARTS;
         let (bar, waiting) = match shown {
-            LoadingShown::Loading => (
-                LoadingBar::Loaded {
-                    done: loading.done,
-                    parts,
-                },
-                None,
-            ),
-            LoadingShown::LoadedWaiting => (LoadingBar::Loaded { done: parts, parts }, waiting),
+            LoadingShown::Loading => (loading.bar, None),
+            LoadingShown::LoadedWaiting => (loading.bar, waiting),
             LoadingShown::Meeting => (LoadingBar::Empty, waiting),
         };
         let frame = loading_frame(

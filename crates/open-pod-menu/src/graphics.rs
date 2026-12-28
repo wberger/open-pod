@@ -712,18 +712,18 @@ impl FrontEnd {
         screen.editing.antialiasing != screen.window_antialiasing
     }
 
-    /// The row's label and value, drawn in their options' frames, in [`PENDING_TINT`].
+    /// The row's label and value, as their options drew them, in [`PENDING_TINT`].
     fn tint_row(&self, row: Row, texts: &mut [TextDraw]) {
         let first = row.index() * PER_ROW;
-        let frames = [first, first + VALUE_OPTION].map(|option| self.option(option).frame);
-        let inside = |frame: &Frame, text: &TextDraw| {
-            (frame.left..=frame.right).contains(&text.x)
-                && (frame.top..=frame.bottom).contains(&text.y)
-        };
-        for text in texts {
-            if frames.iter().any(|frame| inside(frame, text)) {
-                text.tint = PENDING_TINT;
-            }
+        let drawn: Vec<TextDraw> = [first, first + VALUE_OPTION]
+            .iter()
+            .filter_map(|&index| {
+                let option = self.option(index);
+                self.label(option, &option.label.text)
+            })
+            .collect();
+        for text in texts.iter_mut().filter(|text| drawn.contains(text)) {
+            text.tint = PENDING_TINT;
         }
     }
 

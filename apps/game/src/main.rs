@@ -372,7 +372,7 @@ fn main() -> Result<()> {
     let mut peripherals = Peripherals {
         speakers: &speakers,
         pads: &mut pads,
-        display: Display::new(&cli, Resolution::new(WIDTH, HEIGHT), antialiasing),
+        display: Display::new(&cli, Resolution::new(WIDTH, HEIGHT)),
         cheats: RaceCheats::default(),
     };
     let mut settings = menus::settings(&data, &cli, &speakers)?;
@@ -417,7 +417,7 @@ fn main() -> Result<()> {
         &cli,
         settings,
         &speakers,
-        peripherals.display.antialiasing(),
+        antialiasing,
     )?
     .with_cinema(cinema);
     play(&mut rl, &thread, &data, &cli, &mut menus, &mut peripherals)
@@ -433,18 +433,17 @@ fn play(
     peripherals: &mut Peripherals<'_>,
 ) -> Result<()> {
     loop {
-        let choice =
-            match menus.run(rl, thread, data, peripherals.pads, &mut peripherals.display)? {
-                Some(Outcome::Race(choice)) => choice,
-                Some(Outcome::Demo(choice)) => {
-                    let shown = demo::from_menus(rl, thread, data, cli, menus, choice, peripherals);
-                    if shown == demo::DemoEnd::Closed {
-                        break;
-                    }
-                    continue;
+        let choice = match menus.run(rl, thread, data, peripherals)? {
+            Some(Outcome::Race(choice)) => choice,
+            Some(Outcome::Demo(choice)) => {
+                let shown = demo::from_menus(rl, thread, data, cli, menus, choice, peripherals);
+                if shown == demo::DemoEnd::Closed {
+                    break;
                 }
-                _ => break,
-            };
+                continue;
+            }
+            _ => break,
+        };
         let mut setup = menus.race_setup(&choice);
         menus.seat_network(&mut setup);
         match run_race(rl, thread, data, cli, &setup, peripherals, Some(menus))? {

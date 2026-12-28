@@ -42,6 +42,16 @@ pub(crate) enum SourceKind {
 }
 
 impl SourceKind {
+    const ALL: [Self; 2] = [Self::DiscImage, Self::Installer];
+
+    /// The file's extension, in any case.
+    pub(crate) const fn extension(self) -> &'static str {
+        match self {
+            Self::DiscImage => "cue",
+            Self::Installer => "exe",
+        }
+    }
+
     /// The stages its import goes through, in order.
     pub(crate) fn stages(self) -> &'static [Stage] {
         match self {
@@ -68,12 +78,10 @@ impl Source {
 
     /// The source a file is, by its extension: `.cue` or `.exe`.
     pub(crate) fn of(path: &Path) -> Option<Self> {
-        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-        let kind = match extension.as_str() {
-            "cue" => SourceKind::DiscImage,
-            "exe" => SourceKind::Installer,
-            _ => return None,
-        };
+        let extension = path.extension()?;
+        let kind = SourceKind::ALL
+            .into_iter()
+            .find(|kind| extension.eq_ignore_ascii_case(kind.extension()))?;
         Some(Self::new(kind, path))
     }
 }

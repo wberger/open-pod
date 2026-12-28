@@ -143,12 +143,10 @@ fn open(path: &Path) -> Option<MusicFile> {
 mod tests {
     use std::time::Instant;
 
-    use open_pod_data::{DirSource, GameData, data_dir_of};
+    use open_pod_data::{DirSource, GOG_DIR_ENV, GameData, data_dir_of};
 
     use super::*;
 
-    /// Environment variable that points at GOG's installed game folder, with `Track02.mp3`.
-    const GOG_DIR_ENV: &str = "OPEN_POD_GOG_DIR";
     const PATIENCE: Duration = Duration::from_secs(5);
 
     fn gog_music() -> Option<PathBuf> {

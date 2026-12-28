@@ -4,6 +4,12 @@ use std::path::{Path, PathBuf};
 
 /// Environment variable that points at the game's `DATA` directory.
 pub const DATA_DIR_ENV: &str = "OPEN_POD_DATA_DIR";
+/// Testing: environment variable that points at GOG's installed game folder, with `Track02.mp3`.
+pub const GOG_DIR_ENV: &str = "OPEN_POD_GOG_DIR";
+/// Testing: environment variable that points at the folder of GOG's installers.
+pub const INSTALLERS_DIR_ENV: &str = "OPEN_POD_INSTALLERS_DIR";
+/// Testing: environment variable that points at the folder of the disc images.
+pub const IMAGES_DIR_ENV: &str = "OPEN_POD_IMAGES_DIR";
 
 /// The data folder's name in a game folder, in any case.
 pub const DATA_DIR_NAME: &str = "DATA";

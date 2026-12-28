@@ -84,14 +84,12 @@ mod tests {
     use std::path::PathBuf;
 
     use open_pod_codec::{CD_RATE, Music};
-    use open_pod_data::DATA_DIR_ENV;
+    use open_pod_data::{DATA_DIR_ENV, IMAGES_DIR_ENV};
 
     use super::super::tests::{assert_same_files, scratch};
     use super::super::{Imported, PART_DIR, Source, SourceKind, import};
     use super::*;
 
-    /// Environment variable that points at the folder of the disc images.
-    const IMAGES_DIR_ENV: &str = "OPEN_POD_IMAGES_DIR";
     /// The image whose disc the game's data in the tests was copied from.
     const GOLD_IMAGE: &str = "POD Gold";
 
