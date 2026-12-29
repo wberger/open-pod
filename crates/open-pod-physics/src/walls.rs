@@ -3,6 +3,7 @@ use open_pod_math::{Fixed, FixedVec3};
 
 use crate::car::{CHASSIS, Car, FaceRef, PARTS, WHEELS};
 use crate::damage::{Zone, Zones};
+use crate::impact::Impact;
 use crate::world::{BOUNDS_MARGIN, CollisionWorld, Face, FaceShape, MAX_CANDIDATES};
 
 /// `|Z·n|` below this means the part hits the face instead of standing on it.
@@ -198,6 +199,8 @@ impl Car {
         }
         part.pos += z.scale(along);
         part.offset.z += along;
+        self.impacts.push(Impact::Bump(along));
+        let part = &mut self.parts[i];
         let speed = (-part.vel.dot(face.normal)) * inverse;
         part.vel += z.scale(speed);
         part.susp_vel += speed;

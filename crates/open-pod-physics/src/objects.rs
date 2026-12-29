@@ -15,6 +15,7 @@ use open_pod_math::{Fixed, FixedVec3};
 
 use crate::car::Car;
 use crate::collide::{Contact, PIECES, Pose, impulse, overlap, to_world, zones};
+use crate::impact::Impact;
 use crate::world::{CollisionWorld, FaceShape};
 
 /// Gravity per contact sphere: its mass times this.
@@ -657,5 +658,6 @@ fn hit_by_car(car: &mut Car, object: &mut TrackObject, world: &CollisionWorld, d
     car.move_by(-shift, world);
     car.push(&contact, -n, j);
     car.damage_hit(hit_zones, j);
+    car.impacts.push(Impact::Collision(j));
     true
 }

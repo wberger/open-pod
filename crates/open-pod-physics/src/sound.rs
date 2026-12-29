@@ -2,6 +2,7 @@
 use open_pod_math::Fixed;
 
 use crate::car::{CHASSIS, Car, WHEELS};
+use crate::impact::Impact;
 
 /// Suspension speeds of a hard and a soft landing.
 const HARD_LANDING: Fixed = Fixed::from_raw(2_100_000);
@@ -153,10 +154,14 @@ impl Car {
         }
         self.sound_state.airborne = false;
 
-        let faster_than = |speed: Fixed| self.parts.iter().any(|part| part.susp_vel > speed);
-        if faster_than(HARD_LANDING) {
+        let fastest = (self.parts.iter())
+            .map(|part| part.susp_vel)
+            .max()
+            .unwrap_or(Fixed::ZERO);
+        self.impacts.push(Impact::Landing(fastest));
+        if fastest > HARD_LANDING {
             self.sound_events.push(CarSoundEvent::Crash);
-        } else if faster_than(SOFT_LANDING) {
+        } else if fastest > SOFT_LANDING {
             self.sound_events.push(CarSoundEvent::CrashSoft);
         }
     }

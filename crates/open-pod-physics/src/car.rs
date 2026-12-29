@@ -7,6 +7,7 @@ use crate::collide::Hull;
 use crate::damage::{Damage, WheelBase};
 use crate::gearbox::Shift;
 use crate::graph::GraphPosition;
+use crate::impact::Impact;
 use crate::script::Effect;
 use crate::skid::SkidMarks;
 use crate::smoke::TyreSmoke;
@@ -226,6 +227,8 @@ pub struct Car {
     pub damage: Damage,
     /// The sounds of the last tick.
     pub sound_events: Vec<CarSoundEvent>,
+    /// The impacts of the last tick, for rumble.
+    pub impacts: Vec<Impact>,
     /// Which sounds run, and the delay of the brake squeal.
     pub(crate) sound_state: SoundState,
     /// Between `Tunnel Entree` and `Tunnel Sortie`: only local lights reach the car.
@@ -408,6 +411,7 @@ impl Car {
             smoke: None,
             damage: Damage::default(),
             sound_events: Vec::new(),
+            impacts: Vec::new(),
             sound_state: SoundState::default(),
             in_tunnel: false,
             held_at_start: false,

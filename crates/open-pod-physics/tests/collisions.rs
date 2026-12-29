@@ -6,7 +6,8 @@ use open_pod_data::{DirSource, GameData, locate_data_dir};
 use open_pod_formats::AssetVariant;
 use open_pod_math::FixedVec3;
 use open_pod_physics::{
-    Car, CollisionWorld, DamageMode, Difficulty, Hull, Input, TICK_DT, box_extents, collide_all,
+    Car, CollisionWorld, DamageMode, Difficulty, Hull, Impact, Input, TICK_DT, box_extents,
+    collide_all,
 };
 
 mod common;
@@ -37,7 +38,8 @@ fn start() -> Option<(Car, CollisionWorld)> {
 }
 
 /// Gives how many ticks the cars touched.
-fn replay(trace: &[u8]) -> Option<usize> {
+/// Returns the ticks the cars touched and the ticks each had a collision impact.
+fn replay(trace: &[u8]) -> Option<(usize, [usize; 2])> {
     let (a, world) = start()?;
     let dword = |at: usize| i32::from_le_bytes(trace[at..at + 4].try_into().expect("word"));
     let vector = |at: usize| FixedVec3::from_raw(dword(at), dword(at + 4), dword(at + 8));
@@ -49,6 +51,7 @@ fn replay(trace: &[u8]) -> Option<usize> {
 
     let mut cars = [a, b];
     let mut touching = 0;
+    let mut collisions = [0; 2];
     for row in 0..rows {
         let slow: Vec<Vec<bool>> = cars
             .iter()
@@ -65,6 +68,10 @@ fn replay(trace: &[u8]) -> Option<usize> {
             }
             collide_all(&mut cars, &world, TICK_DT);
             touching += usize::from(cars[0].ext_force != FixedVec3::ZERO);
+            for (count, car) in collisions.iter_mut().zip(&cars) {
+                let hit = |impact: &Impact| matches!(impact, Impact::Collision(_));
+                *count += usize::from(car.impacts.iter().any(hit));
+            }
         }
         if row % every != 0 {
             continue;
@@ -92,15 +99,16 @@ fn replay(trace: &[u8]) -> Option<usize> {
             );
         }
     }
-    println!("{rows} ticks of two cars identical, touching in {touching}");
-    Some(touching)
+    println!("{rows} ticks of two cars identical, touching in {touching}, impacts {collisions:?}");
+    Some((touching, collisions))
 }
 
 /// One car rams the other again and again: hits from every side, damage and pushes.
 #[test]
 fn ramming_matches() {
-    let Some(touching) = replay(&open_pod_data::recorded!("pair_ram.bin")) else {
+    let Some((touching, collisions)) = replay(&open_pod_data::recorded!("pair_ram.bin")) else {
         return;
     };
     assert!(touching > 20, "{touching}");
+    assert!(collisions.iter().all(|&ticks| ticks > 0), "{collisions:?}");
 }

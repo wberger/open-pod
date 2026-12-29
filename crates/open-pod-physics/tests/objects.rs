@@ -11,8 +11,8 @@ use open_pod_formats::AssetVariant;
 use open_pod_formats::track::Track;
 use open_pod_math::FixedVec3;
 use open_pod_physics::{
-    Car, CollisionWorld, DamageMode, Difficulty, Hull, Input, NormalRef, TICK_DT, TrackObject,
-    TrackObjects, box_extents, collide_all,
+    Car, CollisionWorld, DamageMode, Difficulty, Hull, Impact, Input, NormalRef, TICK_DT,
+    TrackObject, TrackObjects, box_extents, collide_all,
 };
 
 /// Words of `make_object_vectors.object_state`.
@@ -84,6 +84,8 @@ fn object_state(objects: &TrackObjects, k: usize, world: &CollisionWorld) -> Vec
 struct Coverage {
     /// Frames the car hit something.
     car_hits: usize,
+    /// Frames with a collision impact on the car.
+    collisions: usize,
     /// Frames a sphere touched a wall.
     walls: usize,
     /// Frames an object rested on a normal an object hit stored.
@@ -131,6 +133,8 @@ fn replay(trace: &[u8]) -> Option<Coverage> {
             objects.update(&mut cars, &world, TICK_DT);
             coverage.deleted += before - objects.objects.len();
             coverage.car_hits += usize::from(cars[0].ext_force != FixedVec3::ZERO);
+            let hit = |impact: &Impact| matches!(impact, Impact::Collision(_));
+            coverage.collisions += usize::from(cars[0].impacts.iter().any(hit));
             let all = || objects.objects.iter();
             coverage.walls += usize::from(all().any(|o| o.spheres.iter().any(|s| s.on_wall)));
             coverage.stored_supports += usize::from(all().any(|o| {
@@ -189,6 +193,7 @@ fn a_car_driving_through_objects_matches() {
         return;
     };
     assert!(coverage.car_hits > 5, "{coverage:?}");
+    assert!(coverage.collisions > 0, "{coverage:?}");
 }
 
 /// Dropped on each other, and pushed against the road's edge.

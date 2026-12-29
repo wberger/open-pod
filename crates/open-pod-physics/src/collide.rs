@@ -18,6 +18,7 @@ use open_pod_math::{Fixed, FixedVec3, hypot};
 
 use crate::car::{CHASSIS, Car, WHEELS};
 use crate::damage::{ZONES, Zone, Zones};
+use crate::impact::Impact;
 use crate::sound::CarSoundEvent;
 use crate::world::CollisionWorld;
 
@@ -301,10 +302,12 @@ pub fn collide(a: &mut Car, b: &mut Car, world: &CollisionWorld, dt: Fixed) -> F
 
     b.push(&contact, n, j);
     b.damage_hit(zones_b, j);
+    b.impacts.push(Impact::Collision(j));
     b.move_by(shift, world);
 
     a.push(&contact, -n, j);
     a.damage_hit(zones_a, j);
+    a.impacts.push(Impact::Collision(j));
     a.move_by(-shift, world);
     j
 }

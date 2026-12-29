@@ -3,6 +3,7 @@ use open_pod_math::{Fixed, FixedVec3, exp2};
 
 use crate::Input;
 use crate::car::{Car, PARTS, WHEELS};
+use crate::impact::Impact;
 
 /// Share of the yaw torque removed.
 const YAW_TORQUE_REMOVED: Fixed = Fixed::from_raw(61_440);
@@ -76,6 +77,9 @@ impl Car {
             impulses += part.impulse;
         }
         force += impulses;
+        if flat_walls > 0 {
+            self.impacts.push(Impact::Wall(impulses.length()));
+        }
         for part in &self.parts {
             if part.impulse.is_zero() {
                 continue;

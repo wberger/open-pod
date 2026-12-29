@@ -7,8 +7,8 @@ use open_pod_formats::AssetVariant;
 use open_pod_math::{Fixed, FixedVec3};
 use open_pod_physics::{
     BeaconCrossing, Camera, CameraMode, Car, CarSoundEvent, CollisionWorld, CrossingDirection,
-    DamageMode, Difficulty, Gear, Input, PARTS, Setup, SkidMarks, TICK_DT, Trail, TyreSmoke,
-    WHEELS, box_extents, wheel_half_widths,
+    DamageMode, Difficulty, Gear, Impact, Input, PARTS, Setup, SkidMarks, TICK_DT, Trail,
+    TyreSmoke, WHEELS, box_extents, wheel_half_widths,
 };
 
 const SLOW_TYRE: Fixed = Fixed::from_raw(60_000);
@@ -621,9 +621,17 @@ fn smoke_on_the_tour_matches() {
 /// The car sounds a recording tells apart.
 const SOUND_EVENTS: usize = 11;
 
-/// Compares the sounds each tick fires. Returns how often each one fired, or `None` without
-/// game data.
-fn replay_sounds(trace: &[u8]) -> Option<[u32; SOUND_EVENTS]> {
+/// Ticks with each kind of impact on the car.
+#[derive(Debug, Default)]
+struct Impacts {
+    walls: u32,
+    landings: u32,
+    bumps: u32,
+}
+
+/// Compares the sounds each tick fires; a landing sound comes with a landing impact. Returns how
+/// often each sound fired and the ticks of each impact, or `None` without game data.
+fn replay_sounds(trace: &[u8]) -> Option<([u32; SOUND_EVENTS], Impacts)> {
     let (mut car, world) = start()?;
     let dword = |at: usize| i32::from_le_bytes(trace[at..at + 4].try_into().expect("word"));
     let row_count = dword(0) as usize;
@@ -641,6 +649,7 @@ fn replay_sounds(trace: &[u8]) -> Option<[u32; SOUND_EVENTS]> {
         .collect();
 
     let mut fired = [0; SOUND_EVENTS];
+    let mut impacts = Impacts::default();
     for (tick, (&input, row)) in inputs.iter().zip(&rows).enumerate() {
         if input & PLACE_FLAG != 0 {
             let vector = |at: usize| FixedVec3::from_raw(dword(at), dword(at + 4), dword(at + 8));
@@ -658,17 +667,32 @@ fn replay_sounds(trace: &[u8]) -> Option<[u32; SOUND_EVENTS]> {
         for &event in *row {
             fired[usize::from(event)] += 1;
         }
+
+        let has = |wanted: fn(&Impact) -> bool| car.impacts.iter().any(wanted);
+        let landed = has(|impact| matches!(impact, Impact::Landing(_)));
+        let landing_sound = [CarSoundEvent::Crash, CarSoundEvent::CrashSoft]
+            .iter()
+            .any(|&sound| row.contains(&(sound as u8)));
+        assert!(
+            landed || !landing_sound,
+            "tick {tick}: landing sound without impact"
+        );
+        impacts.landings += u32::from(landed);
+        impacts.walls += u32::from(has(|impact| matches!(impact, Impact::Wall(_))));
+        impacts.bumps += u32::from(has(|impact| matches!(impact, Impact::Bump(_))));
     }
-    println!("{row_count} ticks of sounds identical: {fired:?}");
-    Some(fired)
+    println!("{row_count} ticks of sounds identical: {fired:?}, impacts {impacts:?}");
+    Some((fired, impacts))
 }
 
 /// Random inputs: brakes, walls, the throttle pressed and released.
 #[test]
 fn sounds_in_random_driving_match() {
-    let Some(fired) = replay_sounds(&open_pod_data::recorded!("sound_random.bin")) else {
+    let Some((fired, impacts)) = replay_sounds(&open_pod_data::recorded!("sound_random.bin"))
+    else {
         return;
     };
+    assert!(impacts.walls > 0 && impacts.bumps > 0, "{impacts:?}");
     assert!(fired[CarSoundEvent::Brake as usize] > 0, "{fired:?}");
     assert!(fired[CarSoundEvent::Shock as usize] > 0, "{fired:?}");
     assert!(fired[CarSoundEvent::Accelerate as usize] > 0, "{fired:?}");
@@ -678,9 +702,10 @@ fn sounds_in_random_driving_match() {
 /// The line driver: jumps and their landings.
 #[test]
 fn sounds_on_the_line_match() {
-    let Some(fired) = replay_sounds(&open_pod_data::recorded!("sound_line.bin")) else {
+    let Some((fired, impacts)) = replay_sounds(&open_pod_data::recorded!("sound_line.bin")) else {
         return;
     };
+    assert!(impacts.landings > 0, "{impacts:?}");
     assert!(fired[CarSoundEvent::Crash as usize] > 0, "{fired:?}");
 }
 
@@ -693,7 +718,7 @@ fn sounds_on_the_tour_match() {
 /// Hard swerves at speed, with soft landings.
 #[test]
 fn sounds_at_speed_match() {
-    let Some(fired) = replay_sounds(&open_pod_data::recorded!("sound_weave.bin")) else {
+    let Some((fired, _)) = replay_sounds(&open_pod_data::recorded!("sound_weave.bin")) else {
         return;
     };
     assert!(fired[CarSoundEvent::CrashSoft as usize] > 0, "{fired:?}");
@@ -702,7 +727,7 @@ fn sounds_at_speed_match() {
 /// A flipped car on the ground: the chassis scrapes.
 #[test]
 fn sounds_with_the_chassis_down_match() {
-    let Some(fired) = replay_sounds(&open_pod_data::recorded!("sound_chassis.bin")) else {
+    let Some((fired, _)) = replay_sounds(&open_pod_data::recorded!("sound_chassis.bin")) else {
         return;
     };
     assert!(fired[CarSoundEvent::SkidRoof as usize] > 0, "{fired:?}");

@@ -139,6 +139,7 @@ impl Car {
         let chassis_before = self.parts[CHASSIS].pos;
         let axes_before = self.rot;
         self.sound_events.clear();
+        self.impacts.clear();
         self.clear_crossings();
 
         let input = self.gear_and_brake(input, dt);

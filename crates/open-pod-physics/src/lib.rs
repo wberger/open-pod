@@ -19,6 +19,7 @@ mod forces;
 mod gearbox;
 mod ghost;
 mod graph;
+mod impact;
 mod objects;
 mod race;
 pub mod repair;
@@ -51,6 +52,7 @@ pub use followed_trails::FollowedTrails;
 pub use gearbox::Shift;
 pub use ghost::{FRAME_STEP, GhostError, GhostFrame, GhostRecorder, GhostReplay};
 pub use graph::{Graph, GraphPosition};
+pub use impact::Impact;
 pub use objects::{NormalRef, Plane, Sphere, TrackObject, TrackObjects};
 pub use open_pod_formats::car::Gear;
 pub use open_pod_options::{
