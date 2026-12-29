@@ -13,10 +13,10 @@ use open_pod_formats::sequence::Sequence;
 use open_pod_formats::track::{Competitor, Track};
 use open_pod_frame::ScreenLayout;
 use open_pod_hud::ModeWord;
-use open_pod_input::Bindings;
+use open_pod_input::{Bindings, Player as InputPlayer};
 use open_pod_menu::CarFinish;
 use open_pod_menu::codes::Code;
-use open_pod_menu::{LoadingBar, Outcome, Split};
+use open_pod_menu::{LoadingBar, Outcome, Rumble, Split};
 use open_pod_physics::{DamageMode, Input, RunKind};
 use raylib::prelude::*;
 
@@ -445,7 +445,9 @@ fn race_to_the_end(
     let mut restart_held = false;
     let mut race = RaceLoop::start(host, lineup, loading.as_deref_mut())?;
     loop {
-        match race.run(host, renderer, loading.as_deref(), &mut restart_held)? {
+        let stop = race.run(host, renderer, loading.as_deref(), &mut restart_held)?;
+        host.peripherals.pads.stop_rumble();
+        match stop {
             // A restart loads nothing: the loading screen stays away.
             Stop::Restart => race = RaceLoop::start(host, lineup, None)?,
             Stop::End(end) => {
@@ -473,6 +475,8 @@ struct RaceLoop {
     /// A session's race runs in lockstep with the other machines.
     net_race: Option<NetRace>,
     bindings: Bindings,
+    /// The setting's, Shift+F switching it for this race.
+    rumble: Rumble,
     camera_views: open_pod_physics::Views,
     stats: FrameStats,
     /// When the race started, the pauses left out, and when its last frame was.
@@ -532,6 +536,7 @@ impl RaceLoop {
             hud,
             net_race,
             bindings,
+            rumble: setup.rumble,
             camera_views,
             stats: FrameStats::new(host.cli.frame_stats, host.cli.frame_log.as_deref()),
             started,
@@ -591,6 +596,8 @@ impl RaceLoop {
             && self.net_race.is_none()
             && let Some(menus) = host.menus.as_deref_mut()
         {
+            host.peripherals.pads.stop_rumble();
+            self.session.rumble.stop();
             let paused = Instant::now();
             if let Some(end) = pause(host.rl, host.thread, host.data, menus, host.peripherals)? {
                 return Ok(Some(Stop::End(end)));
@@ -629,6 +636,14 @@ impl RaceLoop {
             }
         }
         self.hud.handle_keys(rl);
+        if input::rumble_key(rl) {
+            self.rumble = match self.rumble {
+                Rumble::On => Rumble::Off,
+                Rumble::Off => Rumble::On,
+            };
+            pads.stop_rumble();
+            session.rumble.stop();
+        }
         let keys = input::view_keys(rl, setup.language);
         if alone && keys.watch_first {
             session.watch_next(0, ViewSwitch::ByCar);
@@ -703,6 +718,7 @@ impl RaceLoop {
             _ if restart_held => {}
             _ => self.session.frame(driving, frame_micros),
         }
+        self.play_rumble(host.peripherals.pads);
         let speakers = host.peripherals.speakers;
         if let Some(audio) = &mut self.session.audio {
             for command in audio.drain() {
@@ -717,6 +733,23 @@ impl RaceLoop {
         let frame = Duration::from_micros(frame_micros);
         renderer.rear.step(frame.as_secs_f32());
         None
+    }
+
+    /// The rumble due, on each view's player's pads; none when switched off.
+    fn play_rumble(&mut self, pads: &mut Pads) {
+        let rumble = &mut self.session.rumble;
+        if self.rumble == Rumble::Off {
+            rumble.stop();
+            return;
+        }
+        for (view, effect) in rumble.drain() {
+            let Some(&player) = InputPlayer::ALL.get(view) else {
+                continue;
+            };
+            for pad in self.bindings.pads_of(player) {
+                pads.rumble(pad, effect);
+            }
+        }
     }
 
     /// The frame on the screen. A session's race stays on the loading screen until every

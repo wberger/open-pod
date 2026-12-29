@@ -1549,3 +1549,31 @@ fn gears_have_their_names() {
     s.cars[PLAYER].gear = Gear::Reverse;
     assert_eq!(s.gear_name(), "R");
 }
+
+/// The humans' cars steered into each other rumble; a rollback runs those ticks again, silent:
+/// their rumble came with their first run.
+#[test]
+fn resimulated_ticks_do_not_rumble_again() {
+    use open_pod_physics::Input;
+    const TICKS: usize = 600;
+    let Some((mut session, _)) = two_humans() else {
+        eprintln!("no game data: skipped");
+        return;
+    };
+    let into_each_other = [
+        Driving::held(Input::ACCELERATE | Input::LEFT),
+        Driving::held(Input::ACCELERATE | Input::RIGHT),
+    ];
+    let saved = session.snapshot();
+    for _ in 0..TICKS {
+        session.step_tick(&into_each_other, &[], TickRun::First);
+    }
+    let first = session.rumble.drain().count();
+    assert!(first > 0, "no rumble");
+
+    session.restore(&saved);
+    for _ in 0..TICKS {
+        session.step_tick(&into_each_other, &[], TickRun::Resimulated);
+    }
+    assert_eq!(session.rumble.drain().count(), 0);
+}

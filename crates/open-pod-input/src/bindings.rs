@@ -218,6 +218,19 @@ impl Bindings {
         })
     }
 
+    /// The pads a player drives with, each once, in the order of the actions.
+    #[must_use]
+    pub fn pads_of(&self, player: Player) -> Vec<Pad> {
+        let mut pads = Vec::new();
+        let sources = self.players[player.index()].iter().flatten();
+        for pad in sources.filter_map(|source| source.pad()) {
+            if !pads.contains(&pad) {
+                pads.push(pad);
+            }
+        }
+        pads
+    }
+
     /// Leaves a player's action unbound.
     pub fn unbind(&mut self, player: Player, action: Action) {
         self.players[player.index()][action.index()] = None;
@@ -287,5 +300,26 @@ mod tests {
     fn each_player_has_the_other() {
         assert_eq!(Player::ALL.map(Player::other), [Player::Two, Player::One]);
         assert_eq!(Player::ALL.map(Player::index), [0, 1]);
+    }
+
+    #[test]
+    fn a_player_drives_with_each_bound_pad_once() {
+        let pad = |number| Pad {
+            uuid: [7; 16],
+            number,
+        };
+        let button = |number, button| Source::PadButton {
+            pad: pad(number),
+            button,
+        };
+        let mut bindings = Bindings::default();
+        assert_eq!(bindings.pads_of(Player::One), []);
+
+        bindings.bind(Player::One, Action::Accelerate, button(1, PadButton::A));
+        bindings.bind(Player::One, Action::Brake, button(1, PadButton::B));
+        bindings.bind(Player::One, Action::GearUp, button(2, PadButton::A));
+        bindings.bind(Player::Two, Action::GearUp, button(3, PadButton::A));
+        assert_eq!(bindings.pads_of(Player::One), [pad(1), pad(2)]);
+        assert_eq!(bindings.pads_of(Player::Two), [pad(3)]);
     }
 }

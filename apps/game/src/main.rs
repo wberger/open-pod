@@ -43,6 +43,7 @@ mod race_render;
 mod race_start;
 mod rear_view;
 mod rivals;
+mod rumble;
 mod session;
 mod setup_wizard;
 mod speakers;
@@ -149,6 +150,8 @@ pub(crate) struct RaceSetup {
     pub(crate) finish: CarFinish,
     /// A network race's humans, every machine's.
     pub(crate) network: Option<net_start::NetSeats>,
+    /// Whether the players' gamepads rumble.
+    pub(crate) rumble: open_pod_menu::Rumble,
 }
 
 /// A human's part of a race: name, car and how it is set up.
@@ -197,6 +200,7 @@ impl RaceSetup {
             finish: CarFinish::Plain,
             network: None,
             style: settings.graphics.style,
+            rumble: settings.rumble,
             track: settings
                 .track
                 .clone()
@@ -499,6 +503,7 @@ mod tests {
             finish: CarFinish::Plain,
             network: None,
             style: open_pod_menu::Style::Voodoo,
+            rumble: open_pod_menu::Rumble::On,
         }
     }
 

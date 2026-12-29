@@ -14,6 +14,7 @@
 //! damage = "local"
 //! opponents = 7
 //! intro = "shown"
+//! rumble = "on"            # gamepads in the race; or "off"
 //! player1_name = "Player 1"
 //! player2_name = "Player 2"
 //! mirrors = ["easy"]       # the difficulties whose mirrored tracks are open
@@ -45,7 +46,8 @@ use open_pod_options::{CameraMode, DamageMode, Difficulty};
 use serde::{Deserialize, Serialize};
 
 use crate::choice::{
-    ChampionshipSaves, Dolby, Intro, MAX_VOLUME, MirrorUnlocks, Settings, SoundSettings, Stereo,
+    ChampionshipSaves, Dolby, Intro, MAX_VOLUME, MirrorUnlocks, Rumble, Settings, SoundSettings,
+    Stereo,
 };
 use crate::graphics_settings::{
     Antialiasing, CarView, FrameRate, GraphicsSettings, Resolution, Style, VSync, WindowMode,
@@ -77,6 +79,7 @@ struct File {
     damage: Option<DamageFile>,
     opponents: Option<u8>,
     intro: Option<IntroFile>,
+    rumble: Option<RumbleFile>,
     player1_name: Option<String>,
     player2_name: Option<String>,
     mirrors: Option<Vec<DifficultyFile>>,
@@ -197,6 +200,13 @@ enum IntroFile {
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+enum RumbleFile {
+    On,
+    Off,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum StereoFile {
     Normal,
     Reversed,
@@ -296,6 +306,9 @@ impl Settings {
         if let Some(intro) = file.intro {
             self.intro = intro.into();
         }
+        if let Some(rumble) = file.rumble {
+            self.rumble = rumble.into();
+        }
         let [player1, player2] = &mut self.players;
         if let Some(name) = file.player1_name {
             *player1 = name;
@@ -344,6 +357,7 @@ impl Settings {
             damage: Some(self.damage.into()),
             opponents: Some(self.opponents),
             intro: Some(self.intro.into()),
+            rumble: Some(self.rumble.into()),
             player1_name: Some(player1.clone()),
             player2_name: Some(player2.clone()),
             mirrors: Some(self.mirrors.difficulties().map(Into::into).collect()),
@@ -462,6 +476,7 @@ file_enum!(SplitFile, Split, Horizontal, Vertical);
 file_enum!(DifficultyFile, Difficulty, Easy, Normal, Hard);
 file_enum!(DamageFile, DamageMode, Off, Global, Local);
 file_enum!(IntroFile, Intro, Shown, Skipped);
+file_enum!(RumbleFile, Rumble, On, Off);
 file_enum!(
     ChampionshipSavesFile,
     ChampionshipSaves,
@@ -488,6 +503,7 @@ mod tests {
             players: ["Player 1".to_owned(), "Player 2".to_owned()],
             sound: SoundSettings::default(),
             intro: Intro::Shown,
+            rumble: Rumble::On,
             language: Language::English,
             track: None,
             car: None,
@@ -517,6 +533,7 @@ mod tests {
                 ..SoundSettings::default()
             },
             intro: Intro::Skipped,
+            rumble: Rumble::Off,
             language: Language::Spanish,
             track: Some("ZED".to_owned()),
             car: Some("ARC".to_owned()),

@@ -549,6 +549,7 @@ impl Menus {
             },
             kind: choice.kind,
             style: self.front_end.settings().graphics.style,
+            rumble: self.front_end.settings().rumble,
             direction: choice.direction,
             ghosts: choice.ghosts.clone(),
             track: match choice.track {
@@ -1043,6 +1044,7 @@ pub(crate) fn settings<S: AssetSource>(
             ..SoundSettings::default()
         },
         intro: open_pod_menu::Intro::Shown,
+        rumble: open_pod_menu::Rumble::On,
         language,
         track: None,
         car: None,

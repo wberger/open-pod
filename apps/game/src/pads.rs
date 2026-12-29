@@ -4,14 +4,21 @@
 //!
 //! ```text
 //!  gilrs events ─▶ Pads::poll (state, presses of the frame) ─▶ Devices: keyboard + pads
+//!  Rumble ─▶ Pads::rumble ─▶ gilrs force feedback, a pad's motor
 //! ```
 
 use std::collections::HashSet;
+use std::time::Duration;
 
+use gilrs::ff::{
+    BaseEffect, BaseEffectType, Effect, EffectBuilder, Envelope, Repeat, Replay, Ticks,
+};
 use gilrs::{Axis as GilrsAxis, Button, EventType, Gamepad, GamepadId, Gilrs, MappingSource};
 use open_pod_input::{Direction, Pad, PadAxis, PadButton, Snapshot, Source};
 use open_pod_menu::Action;
 use raylib::prelude::*;
+
+use crate::rumble::{Motor, Rumble};
 
 /// A stick counts as pushed in the menus from here.
 const STICK_MENU: f32 = 0.5;
@@ -55,6 +62,8 @@ pub(crate) struct Pads {
     menu_sticks: Vec<(GamepadId, Option<Action>)>,
     /// Menu directions the left stick took since the last poll.
     stick_actions: Vec<Action>,
+    /// The rumble effects, by pad and motor: dropping one stops it.
+    rumbling: Vec<(GamepadId, Motor, Effect)>,
 }
 
 impl Pads {
@@ -75,7 +84,39 @@ impl Pads {
             stick_pushes: Vec::new(),
             menu_sticks: Vec::new(),
             stick_actions: Vec::new(),
+            rumbling: Vec::new(),
         }
+    }
+
+    /// Plays an effect on a pad's motor, in place of what that motor played. Pads without
+    /// rumble, and those gone, are left alone.
+    pub(crate) fn rumble(&mut self, pad: Pad, rumble: Rumble) {
+        let found = self.find(pad).filter(Gamepad::is_ff_supported);
+        let (Some(id), Some(gilrs)) = (found.map(|gamepad| gamepad.id()), self.gilrs.as_mut())
+        else {
+            return;
+        };
+        let effect = EffectBuilder::new()
+            .add_effect(base_effect(rumble))
+            .repeat(Repeat::For(ticks(rumble.shape.length)))
+            .gamepads(&[id])
+            .finish(gilrs)
+            .and_then(|effect| effect.play().map(|()| effect));
+        let effect = match effect {
+            Ok(effect) => effect,
+            Err(error) => {
+                log::warn!("rumble: {error}");
+                return;
+            }
+        };
+        self.rumbling
+            .retain(|&(was, motor, _)| (was, motor) != (id, rumble.motor));
+        self.rumbling.push((id, rumble.motor, effect));
+    }
+
+    /// Every pad's rumble stops.
+    pub(crate) fn stop_rumble(&mut self) {
+        self.rumbling.clear();
     }
 
     /// Takes the events since the last frame.
@@ -272,6 +313,34 @@ impl Pads {
 }
 
 /// Logs a pad as `controls.toml` names it.
+/// A rumble as gilrs plays it: the motor at its strength, rising and falling from nothing.
+fn base_effect(rumble: Rumble) -> BaseEffect {
+    let magnitude = (rumble.strength.clamp(0.0, 1.0) * f32::from(u16::MAX)) as u16;
+    let kind = match rumble.motor {
+        Motor::Strong => BaseEffectType::Strong { magnitude },
+        Motor::Weak => BaseEffectType::Weak { magnitude },
+    };
+    let shape = rumble.shape;
+    BaseEffect {
+        kind,
+        scheduling: Replay {
+            after: ticks(Duration::ZERO),
+            play_for: ticks(shape.length),
+            with_delay: ticks(Duration::ZERO),
+        },
+        envelope: Envelope {
+            attack_length: ticks(shape.attack),
+            attack_level: 0.0,
+            fade_length: ticks(shape.fade),
+            fade_level: 0.0,
+        },
+    }
+}
+
+fn ticks(duration: Duration) -> Ticks {
+    Ticks::from_ms(duration.as_millis() as u32)
+}
+
 fn log_pad(gilrs: &Gilrs, id: GamepadId) {
     let gamepad = gilrs.gamepad(id);
     match pad_of(gilrs, id) {
@@ -405,6 +474,7 @@ impl Snapshot for Devices<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rumble::Shape;
 
     /// Every pad button has its gilrs button, none twice.
     #[test]
@@ -421,5 +491,33 @@ mod tests {
         assert_eq!(z_trigger(Some(-1.0)), 0.0);
         assert_eq!(z_trigger(Some(0.0)), 0.5);
         assert_eq!(z_trigger(Some(1.0)), 1.0);
+    }
+
+    /// A rumble's motor, strength and times, rising from nothing and falling back.
+    #[test]
+    fn rumbles_become_gilrs_effects() {
+        let ms = Duration::from_millis;
+        let effect = base_effect(Rumble {
+            motor: Motor::Weak,
+            strength: 1.0,
+            shape: Shape {
+                length: ms(1_000),
+                attack: ms(260),
+                fade: ms(320),
+            },
+        });
+        assert_eq!(
+            effect.kind,
+            BaseEffectType::Weak {
+                magnitude: u16::MAX
+            }
+        );
+        assert_eq!(effect.scheduling.play_for, Ticks::from_ms(1_000));
+        assert_eq!(effect.envelope.attack_length, Ticks::from_ms(260));
+        assert_eq!(effect.envelope.fade_length, Ticks::from_ms(320));
+        assert_eq!(
+            (effect.envelope.attack_level, effect.envelope.fade_level),
+            (0.0, 0.0)
+        );
     }
 }

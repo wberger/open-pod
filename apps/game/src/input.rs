@@ -48,6 +48,17 @@ fn restart_key(language: Language) -> KeyboardKey {
     }
 }
 
+/// Shift+F, as the original's force-feedback switch: rumble off or on.
+pub(crate) fn rumble_key(rl: &RaylibHandle) -> bool {
+    let held = |keys: [KeyboardKey; 2]| keys.iter().any(|&key| rl.is_key_down(key));
+    let shift = held([KeyboardKey::KEY_LEFT_SHIFT, KeyboardKey::KEY_RIGHT_SHIFT]);
+    let ctrl = held([
+        KeyboardKey::KEY_LEFT_CONTROL,
+        KeyboardKey::KEY_RIGHT_CONTROL,
+    ]);
+    shift && !ctrl && rl.is_key_pressed(KeyboardKey::KEY_F)
+}
+
 /// Reads the view keys; none without Ctrl.
 pub(crate) fn view_keys(rl: &RaylibHandle, language: Language) -> ViewKeys {
     let ctrl = rl.is_key_down(KeyboardKey::KEY_LEFT_CONTROL)

@@ -126,6 +126,7 @@ fn front_end_with(sound: SoundSettings) -> Option<(FrontEnd, MenuFile)> {
         players: [format!("{player} 1"), format!("{player} 2")],
         sound,
         intro: Intro::Shown,
+        rumble: open_pod_menu::Rumble::On,
         language: open_pod_data::Language::English,
         track: None,
         car: None,

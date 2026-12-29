@@ -81,6 +81,8 @@ pub struct Settings {
     pub sound: SoundSettings,
     /// The intro at start (`PlayIntroAtStart`).
     pub intro: Intro,
+    /// Gamepad rumble; only in the file.
+    pub rumble: Rumble,
     /// The texts', images' and films' language (`Language`, set by the installer).
     pub language: Language,
     /// The track last taken by the track menu's OK, by file stem (`Player1DefaultCircuit`).
@@ -227,6 +229,16 @@ pub enum Intro {
     Shown,
     /// Left out.
     Skipped,
+}
+
+/// Whether gamepads rumble in the race.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rumble {
+    /// On hits, landings, bumps and repairs.
+    #[default]
+    On,
+    /// Never.
+    Off,
 }
 
 /// Where the front end starts.

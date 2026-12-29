@@ -165,6 +165,7 @@ pub(crate) mod tests {
             players: ["A".into(), "B".into()],
             sound: SoundSettings::default(),
             intro: Intro::Shown,
+            rumble: crate::Rumble::On,
             language: open_pod_data::Language::English,
             track: None,
             car: None,

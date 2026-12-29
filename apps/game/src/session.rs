@@ -32,6 +32,7 @@ use crate::countdown::Beat;
 use crate::ghosts::Ghosts;
 use crate::human::{Driving, Human};
 use crate::rivals::{AiState, Rival};
+use crate::rumble::RaceRumble;
 use crate::viewer::Viewer;
 use decorations::Decorations;
 use drivers::Drivers;
@@ -246,6 +247,8 @@ pub(crate) struct Session {
     start: Start,
     /// The car's sounds, if there are any to play.
     pub(crate) audio: Option<RaceAudio>,
+    /// The views' players' rumble.
+    pub(crate) rumble: RaceRumble,
     /// The race clock since the start: the HUD's without beacons.
     race_time: Fixed,
     /// The track's records for the race's difficulty, every racer's laps entered as they are run.
@@ -329,6 +332,7 @@ impl Session {
             ticks: 0,
             start: Start::new(start),
             audio: None,
+            rumble: RaceRumble::default(),
             race_time: Fixed::ZERO,
             records: Records::default(),
             records_lock: RecordsLock::Open,
@@ -506,6 +510,7 @@ impl Session {
         self.update_cameras();
         if run == TickRun::First {
             self.update_audio();
+            self.update_rumble();
         }
         self.advance_poses(run);
         self.decorations.place();
@@ -607,6 +612,16 @@ impl Session {
                 .collect();
             audio.update(humans, &listeners, rivals);
         }
+    }
+
+    /// The rumble of the views' players, unless a computer drives: on a tick's first run only.
+    fn update_rumble(&mut self) {
+        let cars = (self.viewers.iter()).map(|viewer| {
+            let human = viewer.owner?;
+            let driven = self.humans[human].pilot.is_none();
+            driven.then(|| &self.cars[human])
+        });
+        self.rumble.update(self.ticks, cars);
     }
 
     /// The track's decorations that move when hit, at rest where they stand.
