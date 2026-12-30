@@ -18,6 +18,9 @@ use open_pod_physics::{Car, Impact, TICK_DT};
 const TICK: Duration =
     Duration::from_nanos((TICK_DT.raw() as u64 * 1_000_000_000) >> Fixed::FRAC_BITS);
 
+// The shapes follow the sounds of the same events, in gilrs' 50 ms steps. An attack starts at
+// nothing, so a sound loud from its start gets none.
+
 /// The original's strength scale: 0 to this.
 const FULL: f32 = 10_000.0;
 
@@ -27,8 +30,8 @@ const WALL_THRESHOLD: f32 = 1_500.0;
 /// Hits on cars and objects: likewise.
 const COLLISION_GAIN: f32 = 1_500.0;
 const COLLISION_THRESHOLD: f32 = 1_000.0;
-/// A hit's effect: 1 s, with its attack and fade.
-const HIT: Shape = Shape::new(1_000, 260, 320);
+/// A hit's effect, as "choc voiture" (683 ms): full for 100 ms, half by 200 ms, faint from 350.
+const HIT: Shape = Shape::new(400, 0, 300);
 
 /// From this suspension speed a landing is big, else small.
 const BIG_LANDING: f32 = 32.04;
@@ -38,9 +41,10 @@ const LANDING_THRESHOLD: f32 = 600.0;
 /// A small landing's strength below this is tripled.
 const WEAK_LANDING: f32 = 2_000.0;
 const WEAK_LANDING_BOOST: f32 = 3.0;
-const BIG_LANDING_SHAPE: Shape = Shape::new(2_000, 0, 500);
-/// The original's 0.8 s with 0.1 s attack and 0.7 s fade; gamepads want them shorter than it.
-const SMALL_LANDING_SHAPE: Shape = Shape::new(800, 100, 690);
+/// As "scrash" (765 ms): loud from its start, loudest at 150–200 ms, faint from 300.
+const BIG_LANDING_SHAPE: Shape = Shape::new(750, 0, 500);
+/// As "Petit scrash" (610 ms): rising for 50 ms, loud to 300 ms, faint from 400.
+const SMALL_LANDING_SHAPE: Shape = Shape::new(500, 50, 250);
 
 /// Bumps: strength per unit a wheel is pushed out of the road, the least that plays, and a short
 /// jolt.
@@ -48,9 +52,10 @@ const BUMP_GAIN: f32 = 4_200.0;
 const BUMP_THRESHOLD: f32 = 1_000.0;
 const BUMP: Shape = Shape::new(100, 0, 50);
 
-/// Each top of the repair pulse, once a second: a buzz at the original's gain.
+/// Each top of the repair pulse, once a second: a buzz at the original's gain, as "Réparation
+/// voiture" (1275 ms): rising for 100 ms, then even. A second's, so the next pulse follows on.
 const REPAIR_STRENGTH: f32 = 0.7;
-const REPAIR: Shape = Shape::new(1_000, 300, 300);
+const REPAIR: Shape = Shape::new(1_000, 100, 150);
 
 /// A gamepad's two motors: the strong, low-frequency one and the weak, high-frequency one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -320,7 +325,7 @@ mod tests {
         assert_eq!(motors.admit(at(100), &[hit(0.4)]), []);
         assert_eq!(motors.admit(at(200), &[hit(0.8)]), [hit(0.8)]);
         // Once it ended, anything plays.
-        assert_eq!(motors.admit(at(1_300), &[hit(0.1)]), [hit(0.1)]);
+        assert_eq!(motors.admit(at(700), &[hit(0.1)]), [hit(0.1)]);
     }
 
     #[test]
