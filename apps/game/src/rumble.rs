@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Rumble from a car's tick: its impacts and the repair pulse, as gamepad motor effects. The
-//! strengths, thresholds and times are the original's force-feedback effects'.
+//! Rumble from a car's tick: its impacts, the repair pulse and the body scraping the road, as
+//! gamepad motor effects. The impacts' strengths and thresholds are the original's force-feedback
+//! effects'; the scraping is the port's.
 //!
 //! ```text
 //!  tick's first run: by view, the car ──▶ effects ──▶ Motors::admit (one per motor) ──▶ pending
@@ -12,7 +13,7 @@
 use std::time::Duration;
 
 use open_pod_math::Fixed;
-use open_pod_physics::{Car, Impact, TICK_DT};
+use open_pod_physics::{CHASSIS, Car, Impact, TICK_DT};
 
 /// A tick's length.
 const TICK: Duration =
@@ -57,6 +58,17 @@ const BUMP: Shape = Shape::new(100, 0, 50);
 const REPAIR_STRENGTH: f32 = 0.7;
 const REPAIR: Shape = Shape::new(1_000, 100, 150);
 
+/// The body scraping the road, as "dérape sur toit" (a loop): held while it lasts, from this
+/// strength at a standstill to full at this speed.
+const SCRAPE_STRENGTH: f32 = 0.3;
+const SCRAPE_FULL_KMH: f32 = 100.0;
+const KMH: f32 = 3.6;
+/// Renewed this long before its end, or on a change of strength this large; its fade is heard
+/// only once the scraping stops.
+const SCRAPE: Shape = Shape::new(200, 0, 100);
+const RENEW_AHEAD: Duration = Duration::from_millis(100);
+const RENEW_STEP: f32 = 0.1;
+
 /// A gamepad's two motors: the strong, low-frequency one and the weak, high-frequency one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Motor {
@@ -82,6 +94,15 @@ impl Shape {
     }
 }
 
+/// How an effect goes on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Playback {
+    /// Once, from each event.
+    Once,
+    /// Renewed each tick while its cause lasts.
+    Held,
+}
+
 /// A motor effect.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Rumble {
@@ -89,10 +110,11 @@ pub(crate) struct Rumble {
     /// 0 to 1.
     pub(crate) strength: f32,
     pub(crate) shape: Shape,
+    pub(crate) playback: Playback,
 }
 
 /// The effects of a car's last tick: its impacts over their thresholds, the tick's largest bump,
-/// and the repair pulse.
+/// the repair pulse and the body scraping.
 pub(crate) fn effects(car: &Car) -> Vec<Rumble> {
     let mut out: Vec<Rumble> = (car.impacts.iter())
         .filter(|impact| !matches!(impact, Impact::Bump(_)))
@@ -113,9 +135,26 @@ pub(crate) fn effects(car: &Car) -> Vec<Rumble> {
             motor: Motor::Weak,
             strength: REPAIR_STRENGTH,
             shape: REPAIR,
+            playback: Playback::Once,
         });
     }
+    out.extend(scrape(car));
     out
+}
+
+/// The body sliding on the road, as for its sound: stronger the faster the car.
+fn scrape(car: &Car) -> Option<Rumble> {
+    let body = &car.parts[CHASSIS];
+    if !(body.skid_light || body.skid_hard) {
+        return None;
+    }
+    let speed = car.vel.length().to_f32() * KMH / SCRAPE_FULL_KMH;
+    Some(Rumble {
+        motor: Motor::Strong,
+        strength: SCRAPE_STRENGTH + (1.0 - SCRAPE_STRENGTH) * speed.min(1.0),
+        shape: SCRAPE,
+        playback: Playback::Held,
+    })
 }
 
 /// An impact's effect, if it is over its threshold.
@@ -163,6 +202,7 @@ fn effect(impact: Impact) -> Option<Rumble> {
         motor,
         strength: strength.min(FULL) / FULL,
         shape,
+        playback: Playback::Once,
     })
 }
 
@@ -171,6 +211,7 @@ fn effect(impact: Impact) -> Option<Rumble> {
 struct Playing {
     strength: f32,
     until: Duration,
+    playback: Playback,
 }
 
 /// A player's motors: one effect each, a stronger one cutting in.
@@ -182,7 +223,8 @@ pub(crate) struct Motors {
 
 impl Motors {
     /// Of a tick's effects at `now`, those to start: per motor the strongest, unless a stronger
-    /// one still plays.
+    /// one still plays. A held effect still playing goes on, renewed near its end or when its
+    /// strength changed.
     pub(crate) fn admit(&mut self, now: Duration, effects: &[Rumble]) -> Vec<Rumble> {
         let mut started = Vec::new();
         for motor in [Motor::Strong, Motor::Weak] {
@@ -197,10 +239,17 @@ impl Motors {
                 Motor::Weak => &mut self.weak,
             };
             let busy = playing.is_some_and(|p| now < p.until && p.strength > effect.strength);
-            if !busy {
+            let held_on = playing.is_some_and(|p| {
+                p.playback == Playback::Held
+                    && effect.playback == Playback::Held
+                    && now + RENEW_AHEAD < p.until
+                    && (p.strength - effect.strength).abs() < RENEW_STEP
+            });
+            if !busy && !held_on {
                 *playing = Some(Playing {
                     strength: effect.strength,
                     until: now + effect.shape.length,
+                    playback: effect.playback,
                 });
                 started.push(effect);
             }
@@ -312,6 +361,16 @@ mod tests {
             motor: Motor::Strong,
             strength,
             shape: HIT,
+            playback: Playback::Once,
+        }
+    }
+
+    fn scraping(strength: f32) -> Rumble {
+        Rumble {
+            motor: Motor::Strong,
+            strength,
+            shape: SCRAPE,
+            playback: Playback::Held,
         }
     }
 
@@ -335,8 +394,55 @@ mod tests {
             motor: Motor::Weak,
             strength: 0.1,
             shape: BUMP,
+            playback: Playback::Once,
         };
         let started = motors.admit(Duration::ZERO, &[hit(0.9), weak]);
         assert_eq!(started, [hit(0.9), weak]);
+    }
+
+    /// A car with its body sliding on the road at `kmh`.
+    fn on_its_roof(kmh: f32) -> Car {
+        use open_pod_formats::car::{CAR_PARAMS_SIZE, CarParams};
+        use open_pod_math::FixedVec3;
+
+        let params = CarParams::from_bytes([0; CAR_PARAMS_SIZE]);
+        let mut car = Car::new(&params, &[], FixedVec3::ZERO);
+        car.parts[CHASSIS].skid_hard = true;
+        car.vel = FixedVec3::new(Fixed::from_f32(kmh / KMH), Fixed::ZERO, Fixed::ZERO);
+        car
+    }
+
+    #[test]
+    fn the_scraping_body_rumbles_by_speed() {
+        let strength = |kmh| scrape(&on_its_roof(kmh)).map(|effect| effect.strength);
+        assert_eq!(strength(0.0), Some(SCRAPE_STRENGTH));
+        let half = strength(SCRAPE_FULL_KMH / 2.0).expect("scraping");
+        assert!((half - 0.65).abs() < 0.01, "{half}");
+        assert_eq!(strength(2.0 * SCRAPE_FULL_KMH), Some(1.0));
+
+        let mut rolling = on_its_roof(50.0);
+        rolling.parts[CHASSIS].skid_hard = false;
+        assert_eq!(scrape(&rolling), None);
+    }
+
+    #[test]
+    fn a_held_effect_goes_on_until_renewed() {
+        let mut motors = Motors::default();
+        let at = Duration::from_millis;
+
+        assert_eq!(motors.admit(at(0), &[scraping(0.5)]), [scraping(0.5)]);
+        // The next ticks: still playing, at about the same strength.
+        assert_eq!(motors.admit(at(17), &[scraping(0.55)]), []);
+        // Near its end, or stronger by a step: renewed.
+        assert_eq!(motors.admit(at(110), &[scraping(0.55)]), [scraping(0.55)]);
+        assert_eq!(motors.admit(at(130), &[scraping(0.7)]), [scraping(0.7)]);
+
+        // A stronger hit cuts in; the scraping comes back once it ended.
+        assert_eq!(
+            motors.admit(at(150), &[hit(0.9), scraping(0.7)]),
+            [hit(0.9)]
+        );
+        assert_eq!(motors.admit(at(300), &[scraping(0.7)]), []);
+        assert_eq!(motors.admit(at(550), &[scraping(0.7)]), [scraping(0.7)]);
     }
 }

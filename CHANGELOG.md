@@ -8,7 +8,8 @@ Each release's section is its release notes on GitHub.
 
 ### Controls
 
-* Gamepad rumble on hits, landings, bumps and repairs, as the original's force-feedback build.
+* Gamepad rumble on hits, landings, bumps and repairs, as the original's force-feedback build,
+  and while the car's body scrapes the road.
   `rumble = "off"` in `settings.toml` turns it off; Shift+F switches it during a race. Linux and
   Windows.
 

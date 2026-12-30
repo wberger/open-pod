@@ -474,7 +474,7 @@ impl Snapshot for Devices<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rumble::Shape;
+    use crate::rumble::{Playback, Shape};
 
     /// Every pad button has its gilrs button, none twice.
     #[test]
@@ -505,6 +505,7 @@ mod tests {
                 attack: ms(260),
                 fade: ms(320),
             },
+            playback: Playback::Once,
         });
         assert_eq!(
             effect.kind,
