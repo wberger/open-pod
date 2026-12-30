@@ -27,6 +27,7 @@ mod hud;
 mod human;
 mod import;
 mod input;
+mod keep_awake;
 mod look;
 mod menu_views;
 mod menus;
@@ -335,6 +336,8 @@ fn main() -> Result<()> {
         open_pod_menu::antialiasing_in_settings,
     );
     let (mut rl, thread) = open_window(antialiasing);
+    // Until the end: pads don't keep the desktop awake.
+    let _awake = keep_awake::hold();
     let mut pads = Pads::start();
 
     // Without the data, or asked to import, the setup wizard gets it.

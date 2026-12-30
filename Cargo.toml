@@ -44,6 +44,8 @@ glam = "0.34"
 # The GOG installer's files (Inno Setup), for its import.
 inno = { version = "0.7", features = ["extract"] }
 iroh = "1"
+# Holds the screensaver off while the game runs.
+keepawake = { version = "0.6", default-features = false }
 iroh-tickets = "1"
 log = "0.4"
 postcard = { version = "1", default-features = false, features = ["use-std"] }

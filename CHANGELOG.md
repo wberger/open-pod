@@ -8,6 +8,8 @@ Each release's section is its release notes on GitHub.
 
 ### Controls
 
+* The screensaver and screen lock no longer start while the game runs, e.g. racing with a
+  gamepad.
 * Gamepad rumble on hits, landings, bumps and repairs, as the original's force-feedback build,
   while the car's body scrapes the road, and while its tyres smoke.
   `rumble = "off"` in `settings.toml` turns it off; Shift+F switches it during a race. Linux and
