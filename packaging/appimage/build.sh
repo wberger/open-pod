@@ -6,12 +6,17 @@
 #
 #  AppDir/
 #    AppRun                 runs usr/bin/open-pod
-#    open-pod.desktop, open-pod.png
+#    io.github.wberger.open-pod.desktop, open-pod.png
 #    usr/bin/open-pod
+#    usr/share/metainfo/io.github.wberger.open-pod.appdata.xml   AppStream: catalog, software centres
 #    usr/share/licenses/ffmpeg/
 #  open-pod/                the archive's folder
 #    open-pod
 #    licenses/ffmpeg/
+#
+# The image carries its update information (zsync, from the latest GitHub release of
+# $GITHUB_REPOSITORY, else wberger/open-pod); appimagetool writes the .zsync file beside it,
+# which the release publishes with it.
 #
 # Needs: cargo, a C compiler, make, curl. Downloads FFmpeg's source and appimagetool once.
 # OPEN_POD_PACKAGE_OUT replaces target/appimage (the container uses its own).
@@ -26,6 +31,9 @@ FFMPEG=$OUT/ffmpeg
 APPDIR=$OUT/AppDir
 TOOL=$OUT/appimagetool
 IMAGE=$OUT/open-pod-x86_64.AppImage
+APP_ID=io.github.wberger.open-pod
+REPOSITORY=${GITHUB_REPOSITORY:-wberger/open-pod}
+UPDATE_INFO="gh-releases-zsync|${REPOSITORY%%/*}|${REPOSITORY#*/}|latest|$(basename "$IMAGE").zsync"
 DIST=$OUT/open-pod
 ARCHIVE=$OUT/open-pod-linux-x86_64.tar.gz
 
@@ -51,8 +59,14 @@ rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/bin"
 cp "$OUT/cargo/release/open-pod" "$APPDIR/usr/bin/"
 strip "$APPDIR/usr/bin/open-pod"
-cp "$HERE/AppRun" "$HERE/open-pod.desktop" "$HERE/open-pod.png" "$APPDIR/"
+cp "$HERE/AppRun" "$HERE/$APP_ID.desktop" "$HERE/open-pod.png" "$APPDIR/"
 chmod +x "$APPDIR/AppRun"
+
+# The metainfo's release: the workspace version, built today.
+VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' "$WORKSPACE/Cargo.toml")
+mkdir -p "$APPDIR/usr/share/metainfo"
+sed -e "s/@VERSION@/$VERSION/" -e "s/@DATE@/$(date -u +%Y-%m-%d)/" \
+    "$HERE/$APP_ID.appdata.xml" > "$APPDIR/usr/share/metainfo/$APP_ID.appdata.xml"
 
 ffmpeg_license "$OUT" "$APPDIR/usr/share/licenses/ffmpeg" "linked into it"
 
@@ -61,7 +75,9 @@ if [ ! -x "$TOOL" ]; then
     curl -fL -o "$TOOL" "$TOOL_URL"
     chmod +x "$TOOL"
 fi
-ARCH=x86_64 "$TOOL" --appimage-extract-and-run "$APPDIR" "$IMAGE"
+# From the output folder: zsyncmake writes there, and the container's working folder is not
+# writable.
+(cd "$OUT" && ARCH=x86_64 "$TOOL" --appimage-extract-and-run -u "$UPDATE_INFO" "$APPDIR" "$IMAGE")
 
 # 5. The archive.
 rm -rf "$DIST"

@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata for the AppImage; build.sh fills in @VERSION@ and @DATE@. -->
+<component type="desktop-application">
+  <id>io.github.wberger.open-pod</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>open-pod</name>
+  <summary>Re-implementation of the racing game POD (Planet of Death)</summary>
+
+  <description>
+    <p>
+      open-pod re-implements POD (Planet of Death, 1997): using the original's data, it
+      replicates the graphics, menus, game modes, physics and AI as closely as possible, while
+      adapting it to modern systems.
+    </p>
+    <p>
+      It contains none of the original game's code or data: it needs a copy of the game to play.
+      GOG and the Ubisoft Store sell POD Gold; the original 16-track POD works as well. A setup
+      wizard imports the data from the game's folder, a disc image or GOG's installer.
+    </p>
+    <p>
+      open-pod is not affiliated with or endorsed by the rights holder of POD.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.github.wberger.open-pod.desktop</launchable>
+  <provides>
+    <binary>open-pod</binary>
+  </provides>
+
+  <url type="homepage">https://github.com/wberger/open-pod</url>
+  <url type="bugtracker">https://github.com/wberger/open-pod/issues</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>A race on POMPEII</caption>
+      <image>https://raw.githubusercontent.com/wberger/open-pod/main/screenshots/race.jpg</image>
+    </screenshot>
+    <screenshot>
+      <caption>The lens flare on VEITLAND</caption>
+      <image>https://raw.githubusercontent.com/wberger/open-pod/main/screenshots/flare.jpg</image>
+    </screenshot>
+    <screenshot>
+      <caption>The graphics options</caption>
+      <image>https://raw.githubusercontent.com/wberger/open-pod/main/screenshots/graphics.jpg</image>
+    </screenshot>
+    <screenshot>
+      <caption>Split screen, side by side</caption>
+      <image>https://raw.githubusercontent.com/wberger/open-pod/main/screenshots/split.jpg</image>
+    </screenshot>
+  </screenshots>
+
+  <categories>
+    <category>Game</category>
+  </categories>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

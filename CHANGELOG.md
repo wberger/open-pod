@@ -6,6 +6,12 @@ Each release's section is its release notes on GitHub.
 
 **Network and internet games need this version on every machine.**
 
+### Packages
+
+* The AppImage updates itself through AppImageUpdate and app managers (zsync update
+  information, a `.zsync` file with each release), and carries AppStream metadata: a description
+  and screenshots for the AppImage catalog and software centres.
+
 ### Controls
 
 * The screensaver and screen lock no longer start while the game runs, e.g. racing with a

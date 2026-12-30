@@ -9,10 +9,11 @@ FROM ubuntu:22.04 AS linux
 ARG RUST_VERSION
 ENV RUSTUP_HOME=/opt/rustup PATH=/opt/cargo/bin:$PATH
 COPY container-setup.sh /opt/
-# raylib's GLFW (X11 only), its CMake's OpenGL check, and gilrs (libudev).
+# raylib's GLFW (X11 only), its CMake's OpenGL check, gilrs (libudev), and appstreamcli, with
+# which appimagetool checks the AppStream metadata.
 RUN /opt/container-setup.sh $RUST_VERSION \
         libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev libudev-dev \
-        libgl1-mesa-dev \
+        libgl1-mesa-dev appstream \
     && chmod -R a+rwX /opt/rustup
 CMD ["/work/packaging/appimage/build.sh"]
 

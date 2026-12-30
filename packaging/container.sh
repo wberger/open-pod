@@ -33,4 +33,5 @@ mkdir -p "$WORKSPACE/$CACHE/cargo-home" "$WORKSPACE/$CACHE/$PLATFORM"
     -e HOME=/tmp \
     -e CARGO_HOME=/work/$CACHE/cargo-home \
     -e OPEN_POD_PACKAGE_OUT=/work/$CACHE/$PLATFORM \
+    -e GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-}" \
     "$IMAGE"
