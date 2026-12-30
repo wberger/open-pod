@@ -6,8 +6,10 @@
 #
 #  AppDir/
 #    AppRun                 runs usr/bin/open-pod
-#    io.github.wberger.open-pod.desktop, open-pod.png
+#    io.github.wberger.open-pod.desktop   → usr/share/applications/
+#    open-pod.png
 #    usr/bin/open-pod
+#    usr/share/applications/io.github.wberger.open-pod.desktop   where AppStream looks for it
 #    usr/share/metainfo/io.github.wberger.open-pod.appdata.xml   AppStream: catalog, software centres
 #    usr/share/licenses/ffmpeg/
 #  open-pod/                the archive's folder
@@ -56,10 +58,12 @@ ffmpeg_linked "$OUT/cargo/release/open-pod"
 
 # 3. The AppDir.
 rm -rf "$APPDIR"
-mkdir -p "$APPDIR/usr/bin"
+mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications"
 cp "$OUT/cargo/release/open-pod" "$APPDIR/usr/bin/"
 strip "$APPDIR/usr/bin/open-pod"
-cp "$HERE/AppRun" "$HERE/$APP_ID.desktop" "$HERE/open-pod.png" "$APPDIR/"
+cp "$HERE/AppRun" "$HERE/open-pod.png" "$APPDIR/"
+cp "$HERE/$APP_ID.desktop" "$APPDIR/usr/share/applications/"
+ln -s "usr/share/applications/$APP_ID.desktop" "$APPDIR/$APP_ID.desktop"
 chmod +x "$APPDIR/AppRun"
 
 # The metainfo's release: the workspace version, built today.
