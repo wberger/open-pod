@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Rumble from a car's tick: its impacts, the repair pulse and the body scraping the road, as
-//! gamepad motor effects. The impacts' strengths and thresholds are the original's force-feedback
-//! effects'; the scraping is the port's.
+//! Rumble from a car's tick: its impacts, the repair pulse, the body scraping the road and the
+//! wheels sliding, as gamepad motor effects. The impacts' strengths and thresholds are the
+//! original's force-feedback effects'; scraping and sliding are the port's.
 //!
 //! ```text
 //!  tick's first run: by view, the car ──▶ effects ──▶ Motors::admit (one per motor) ──▶ pending
@@ -13,7 +13,7 @@
 use std::time::Duration;
 
 use open_pod_math::Fixed;
-use open_pod_physics::{CHASSIS, Car, Impact, TICK_DT};
+use open_pod_physics::{CHASSIS, Car, Impact, Part, TICK_DT, WHEELS};
 
 /// A tick's length.
 const TICK: Duration =
@@ -63,9 +63,9 @@ const REPAIR: Shape = Shape::new(1_000, 100, 150);
 const SCRAPE_STRENGTH: f32 = 0.3;
 const SCRAPE_FULL_KMH: f32 = 100.0;
 const KMH: f32 = 3.6;
-/// Renewed this long before its end, or on a change of strength this large; its fade is heard
-/// only once the scraping stops.
-const SCRAPE: Shape = Shape::new(200, 0, 100);
+/// A held effect: renewed this long before its end, or on a change of strength this large; its
+/// fade is heard only once its cause stops.
+const HELD: Shape = Shape::new(200, 0, 100);
 const RENEW_AHEAD: Duration = Duration::from_millis(100);
 const RENEW_STEP: f32 = 0.1;
 
@@ -138,8 +138,41 @@ pub(crate) fn effects(car: &Car) -> Vec<Rumble> {
             playback: Playback::Once,
         });
     }
-    out.extend(scrape(car));
+    // On its roof the wheels' squeal stops, as their sound.
+    out.extend(scrape(car).or_else(|| slide(car)));
     out
+}
+
+/// The physics' hard skid threshold on a wheel's slip (the sine of its slip angle, ~35°): smoke
+/// from there. Sliding rumbles from this strength there to full at the slip of 60°. Lighter
+/// slides, with marks only, would rumble all the time on winding tracks.
+const SKID_HARD: f32 = 0.5798;
+const SLIDE_FULL: f32 = 0.866;
+const SLIDE_STRENGTH: f32 = 0.2;
+
+/// The wheels sliding hard on the road, as for their smoke: by the largest slip. A wheel locked or
+/// spinning smokes too, and slides as at the threshold at least.
+fn slide(car: &Car) -> Option<Rumble> {
+    let slip = (car.parts[..WHEELS].iter())
+        .filter(|part| part.on_ground && part.skid_hard)
+        .map(|part| sideways_slip(part).max(SKID_HARD))
+        .max_by(f32::total_cmp)?;
+    let share = ((slip - SKID_HARD) / (SLIDE_FULL - SKID_HARD)).clamp(0.0, 1.0);
+    Some(Rumble {
+        motor: Motor::Weak,
+        strength: SLIDE_STRENGTH + (1.0 - SLIDE_STRENGTH) * share,
+        shape: HELD,
+        playback: Playback::Held,
+    })
+}
+
+/// A wheel's slip: its sideways speed over its speed, as the tyres take it.
+fn sideways_slip(part: &Part) -> f32 {
+    let speed = part.vel.length().to_f32();
+    if speed <= f32::EPSILON {
+        return 0.0;
+    }
+    (part.vel.dot(part.rot[1]).to_f32() / speed).abs()
 }
 
 /// The body sliding on the road, as for its sound: stronger the faster the car.
@@ -152,7 +185,7 @@ fn scrape(car: &Car) -> Option<Rumble> {
     Some(Rumble {
         motor: Motor::Strong,
         strength: SCRAPE_STRENGTH + (1.0 - SCRAPE_STRENGTH) * speed.min(1.0),
-        shape: SCRAPE,
+        shape: HELD,
         playback: Playback::Held,
     })
 }
@@ -369,7 +402,7 @@ mod tests {
         Rumble {
             motor: Motor::Strong,
             strength,
-            shape: SCRAPE,
+            shape: HELD,
             playback: Playback::Held,
         }
     }
@@ -444,5 +477,56 @@ mod tests {
         );
         assert_eq!(motors.admit(at(300), &[scraping(0.7)]), []);
         assert_eq!(motors.admit(at(550), &[scraping(0.7)]), [scraping(0.7)]);
+    }
+
+    /// A car whose front left wheel slides at `angle` degrees off its heading.
+    fn sliding(angle: f32, skid: (bool, bool)) -> Car {
+        use open_pod_formats::car::{CAR_PARAMS_SIZE, CarParams};
+        use open_pod_math::FixedVec3;
+
+        let params = CarParams::from_bytes([0; CAR_PARAMS_SIZE]);
+        let mut car = Car::new(&params, &[], FixedVec3::ZERO);
+        let wheel = &mut car.parts[0];
+        let (sin, cos) = angle.to_radians().sin_cos();
+        wheel.rot[0] = FixedVec3::new(Fixed::ONE, Fixed::ZERO, Fixed::ZERO);
+        wheel.rot[1] = FixedVec3::new(Fixed::ZERO, Fixed::ONE, Fixed::ZERO);
+        wheel.vel = FixedVec3::new(
+            Fixed::from_f32(20.0 * cos),
+            Fixed::from_f32(20.0 * sin),
+            Fixed::ZERO,
+        );
+        wheel.on_ground = true;
+        (wheel.skid_light, wheel.skid_hard) = skid;
+        car
+    }
+
+    #[test]
+    fn sliding_wheels_rumble_by_their_slip() {
+        let strength = |angle, skid| slide(&sliding(angle, skid)).map(|effect| effect.strength);
+        let near =
+            |value: Option<f32>, wanted: f32| value.is_some_and(|v| (v - wanted).abs() < 0.02);
+
+        // Marks only: none.
+        assert_eq!(strength(10.0, (false, false)), None);
+        assert_eq!(strength(25.0, (true, false)), None);
+        // Smoke: from the hard threshold (~35°) up to 60°.
+        assert!(near(strength(35.5, (true, true)), SLIDE_STRENGTH));
+        let middle = strength(48.0, (true, true));
+        assert!(near(middle, 0.66), "{middle:?}");
+        assert!(near(strength(70.0, (true, true)), 1.0));
+        // Locked: straight on, yet smoking.
+        assert!(near(strength(0.0, (false, true)), SLIDE_STRENGTH));
+        assert_eq!(
+            slide(&sliding(50.0, (true, true))).map(|e| e.motor),
+            Some(Motor::Weak)
+        );
+    }
+
+    #[test]
+    fn the_roof_stops_the_wheels_rumble() {
+        let mut car = sliding(50.0, (true, true));
+        car.parts[CHASSIS].skid_hard = true;
+        let motors: Vec<Motor> = effects(&car).iter().map(|effect| effect.motor).collect();
+        assert_eq!(motors, [Motor::Strong]);
     }
 }
