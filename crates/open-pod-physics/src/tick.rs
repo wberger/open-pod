@@ -4,7 +4,7 @@ use open_pod_math::{Fixed, FixedVec3};
 
 use crate::car::{CHASSIS, Car, FaceRef, PARTS, WHEELS};
 use crate::gearbox::Driver;
-use crate::graph::Graph;
+use crate::graph::{Graph, GraphPosition};
 use crate::skid::Rolling;
 use crate::world::{CollisionWorld, FaceShape};
 use crate::{AnalogControls, Axis, Input};
@@ -42,6 +42,14 @@ const UPSIDE_DOWN: Fixed = Fixed::from_raw(-32_768);
 const PLACE_HEIGHT: Fixed = Fixed::ONE;
 /// Segments the wrong-way check holds the move against.
 const SEGMENTS_TESTED: usize = 4;
+/// Checks between searches for the graph position after a fork, and the countdown just set.
+const RELOCATION_EVERY: i16 = 6;
+/// A car this far above or below its graph point, a wheel down, is searched for again.
+const HEIGHT_JUMP: Fixed = Fixed::from_int(8);
+/// A car this far from its graph point, flat (`|dx| + |dy|`), is tested for having overshot it.
+const OVERSHOOT_REACH: Fixed = Fixed::from_int(60);
+/// Overshot: this far past the segment's end, along it.
+const OVERSHOOT: Fixed = Fixed::from_int(30);
 /// Third of a triangle's corner sum.
 const THIRD: Fixed = Fixed::from_raw(21_845);
 
@@ -80,6 +88,7 @@ impl Car {
         // Put down, a car starts over the right way.
         self.wrong_way = 0;
         self.going_forward = true;
+        self.relocation_countdown = 0;
 
         for part in &mut self.parts {
             part.sector = match part.sector {
@@ -275,30 +284,116 @@ impl Car {
         }
     }
 
-    /// Keeps up with the track graph, and counts the checks driven the wrong way. The move since
-    /// the last check, flat, is held against the segments around the car's graph point, two behind
-    /// and two ahead, across arc ends:
+    /// The lap line crossed: the graph place moved over it, as the lap distance starts again there.
+    /// Else the place could not step on, as a step forward must bring the line closer.
+    pub(crate) fn cross_the_line(
+        &mut self,
+        graph: Option<&Graph>,
+        over: fn(&Graph, GraphPosition) -> GraphPosition,
+    ) {
+        if let (Some(graph), Some(at)) = (graph, self.graph_position) {
+            self.graph_position = Some(over(graph, at));
+        }
+    }
+
+    /// Keeps up with the track graph, and counts the checks driven the wrong way. Every 10 units
+    /// moved:
     /// ```text
-    ///   B(i−1)    B(i)      F(i)    F(i+1)
-    /// ●───────►●───────►◉───────►●───────►●      ◉ the car's point i
+    ///  1. place   after a fork, every 6th check (every check while not going forward) a search;
+    ///             elsewhere, after a height jump with a wheel down, a search, which ends the check
+    ///             when it moves the place
+    ///  2. slide   along the line where it turns back towards the car, as at a hairpin; failing
+    ///             that, off a fork, a car past its segment's end ends the check, with a search
+    ///  3. judge   the move, flat, against the segments around the point, two behind and two
+    ///             ahead, across arc ends:
+    ///               B(i−1)    B(i)      F(i)    F(i+1)
+    ///             ●───────►●───────►◉───────►●───────►●      ◉ the car's point i
+    ///             Going forward, one that agrees keeps it so: a step forward. Else all four must
+    ///             agree and the move point along B(i) + F(i): a search, then the step. Failing
+    ///             that, facing along B(i) + F(i) out of reverse still counts as right: a step
+    ///             back. Else one more wrong and a step back, after a search while going forward.
     /// ```
-    /// Going forward, one that agrees keeps it so. Else all four must agree and the move point
-    /// along B(i) + F(i); failing that, facing along B(i) + F(i) out of reverse still counts as
-    /// right, but a check against the track is one more wrong. *Not ported:* the original
-    /// re-locates on the graph every six checks at a junction and after a height jump; here the
-    /// graph place follows the port's `Graph::follow` (*a fix*).
+    /// A search that moves the place ends the check in steps 2 and 3 too, and is followed by six
+    /// checks without one.
     fn update_graph_position(&mut self, world: &CollisionWorld) {
-        let (Some(graph), Some(from)) = (&world.graph, self.graph_position) else {
+        let (Some(graph), Some(at)) = (&world.graph, self.graph_position) else {
             return;
         };
         if !Graph::due(self.graph_checked_at, self.pos) {
             return;
         }
-        let at = graph.follow(self.pos, from);
         let moved = self.pos - self.graph_checked_at;
-        self.graph_position = Some(at);
         self.graph_checked_at = self.pos;
+        self.relocation_countdown = self.relocation_countdown.wrapping_sub(1);
 
+        if let Some(at) = self.place_on_graph(graph, at) {
+            self.judge_move(graph, at, moved);
+        }
+    }
+
+    /// Steps 1 and 2 of the check: the place the move is judged from, `None` when the check ends.
+    fn place_on_graph(&mut self, graph: &Graph, at: GraphPosition) -> Option<GraphPosition> {
+        let mut at = at;
+        let fork = graph.leaves_fork(at.arc);
+        if fork {
+            if !self.going_forward {
+                self.relocation_countdown = 0;
+            }
+            if self.relocation_countdown <= 0 {
+                at = self.search_graph(graph, at);
+            }
+        }
+
+        let d = self.pos - graph.point(at);
+        let flat = d.x.abs() + d.y.abs();
+        let rise = d.z.abs();
+        let wheel_down = self.parts[..WHEELS].iter().any(|part| part.on_ground);
+        if !fork
+            && rise > HEIGHT_JUMP
+            && wheel_down
+            && self.relocation_countdown <= 0
+            && self.search_graph(graph, at) != at
+        {
+            return None;
+        }
+
+        if let Some(slid) = graph.slide(at, self.pos, flat + rise.shl(1)) {
+            at = slid;
+        } else if !fork && flat > OVERSHOOT_REACH && self.overshot(graph, at) {
+            if self.relocation_countdown <= 0 {
+                self.search_graph(graph, at);
+            }
+            return None;
+        }
+        self.graph_position = Some(at);
+        Some(at)
+    }
+
+    /// Whether the car is past its point's segment by more than [`OVERSHOOT`] along it: ahead of
+    /// the point, at an arc's end of the point before.
+    fn overshot(&self, graph: &Graph, at: GraphPosition) -> bool {
+        let flat_from = |from: FixedVec3| {
+            let mut d = self.pos - from;
+            d.z = Fixed::ZERO;
+            d
+        };
+        let point = graph.point(at);
+        let mut d = flat_from(point);
+        let mut along = graph.next_point(at) - point;
+        let mut ahead = d.dot(along) >= Fixed::ZERO;
+        let last = graph.arc_points(at.arc).len() - 1;
+        if !ahead && at.index > 0 && at.index == last {
+            let before = graph.previous_point(at);
+            d = flat_from(before);
+            along = point - before;
+            ahead = d.dot(along) >= Fixed::ZERO;
+        }
+        let length = along.normalize_len();
+        ahead && d.dot(along).abs() > length + OVERSHOOT
+    }
+
+    /// Step 3 of the check: the move judged, the count kept and the place stepped.
+    fn judge_move(&mut self, graph: &Graph, at: GraphPosition, moved: FixedVec3) {
         let flat = |a: FixedVec3, b: FixedVec3| a.x * b.x + a.y * b.y;
         let agrees = |d: FixedVec3| flat(moved, d) >= Fixed::ZERO;
         let last = graph.arc_points(at.arc).len().saturating_sub(1);
@@ -327,18 +422,44 @@ impl Car {
             .sum();
         let any_agrees = checks.clone().any(|(d, _)| d.is_some_and(agrees));
         let along = before.unwrap_or_default() + after.unwrap_or_default();
+        let searched = |countdown: i16| countdown == RELOCATION_EVERY;
 
-        if (self.going_forward && any_agrees)
-            || (agreeing == SEGMENTS_TESTED && flat(moved, along) > Fixed::ZERO)
-        {
-            self.wrong_way = 0;
-            self.going_forward = true;
+        if self.going_forward && any_agrees {
+            self.go_forward(graph, at);
+        } else if agreeing == SEGMENTS_TESTED && flat(moved, along) > Fixed::ZERO {
+            if !searched(self.relocation_countdown) && self.search_graph(graph, at) != at {
+                return;
+            }
+            self.go_forward(graph, at);
         } else if self.gear != Gear::Reverse && flat(self.rot[0], along) >= Fixed::ZERO {
             self.wrong_way = 0;
+            self.graph_position = Some(graph.step_back(at, self.pos));
         } else {
+            if self.going_forward
+                && !searched(self.relocation_countdown)
+                && self.search_graph(graph, at) != at
+            {
+                return;
+            }
             self.wrong_way = self.wrong_way.saturating_add(1);
+            self.graph_position = Some(graph.step_back(at, self.pos));
             self.going_forward = false;
         }
+    }
+
+    /// The right way: the count reset and a step forward.
+    fn go_forward(&mut self, graph: &Graph, at: GraphPosition) {
+        self.wrong_way = 0;
+        self.going_forward = true;
+        self.graph_position = Some(graph.step_forward(at, self.pos));
+    }
+
+    /// The graph position searched for, then [`RELOCATION_EVERY`] checks without a search.
+    fn search_graph(&mut self, graph: &Graph, at: GraphPosition) -> GraphPosition {
+        let found = graph.relocate(self.pos, at);
+        self.graph_position = Some(found);
+        self.relocation_countdown = RELOCATION_EVERY;
+        found
     }
 
     /// Counts up while the car lies on its roof and puts it back after 2.5 s.

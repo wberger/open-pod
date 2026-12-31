@@ -252,6 +252,32 @@ fn the_lap_line_counts_forward_only() {
     assert!(!crossed(CrossingDirection::Backward));
 }
 
+/// Crossed backwards, the lap line moves the graph place back over it.
+#[test]
+fn the_lap_line_backwards_moves_the_place_back() {
+    /// BELTANE's lap line.
+    const LINE: usize = 35;
+    let Some((_, _, track)) = start() else {
+        eprintln!("no game data: skipped");
+        return;
+    };
+    let script = Script::new(&track);
+    let racer = Racer {
+        kind: RacerKind::Human,
+        lap: 1,
+    };
+    let actions = |direction| {
+        let crossing = BeaconCrossing {
+            beacon: LINE,
+            direction,
+        };
+        let mut state = ScriptState::new(&script);
+        script.crossing(crossing, racer, &mut state)
+    };
+    assert!(actions(CrossingDirection::Backward).contains(&Action::LineBackwards));
+    assert!(!actions(CrossingDirection::Forward).contains(&Action::LineBackwards));
+}
+
 /// A place on the grid, just before the line, moves past it to the next lap's start; a place
 /// past it stays.
 #[test]
@@ -267,4 +293,20 @@ fn a_place_before_the_line_moves_past_it() {
     let past = graph.past_the_line(on_grid);
     assert!(graph.distance(past) >= half);
     assert_eq!(graph.past_the_line(past), past);
+}
+
+/// A place just past the line moves back before it, to the lap's end; a place before it stays.
+#[test]
+fn a_place_past_the_line_moves_back_before_it() {
+    let Some((car, world, _)) = start() else {
+        return;
+    };
+    let graph = world.graph.as_ref().expect("graph");
+    let half = graph.length() / Fixed::from_int(2);
+
+    let on_grid = car.graph_position.expect("a place");
+    let past = graph.past_the_line(on_grid);
+    let back = graph.before_the_line(past);
+    assert!(graph.distance(back) <= half);
+    assert_eq!(graph.before_the_line(on_grid), on_grid);
 }

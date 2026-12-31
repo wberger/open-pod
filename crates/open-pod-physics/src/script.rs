@@ -88,6 +88,7 @@ const PLAIN: &[(&str, Event)] = &[
         "P-Chrono Tour",
         Event::Effect(Action::Timing(Timing::LapLine)),
     ),
+    ("N-Chrono Tour", Event::Effect(Action::LineBackwards)),
     ("Troncon", Event::Driver(DriverEvent::Section)),
     ("Contrainte", Event::Driver(DriverEvent::Constraint)),
     ("Decision PIT", Event::Driver(DriverEvent::PitDecision)),
@@ -260,6 +261,8 @@ pub enum Action {
     Tunnel(TunnelEvent),
     /// The wrong-way detection.
     WrongWay(WrongWayCheck),
+    /// `N-Chrono Tour`: the lap line crossed backwards, which moves the graph place back over it.
+    LineBackwards,
     /// A human's car changes driver.
     HandOver(Controller),
     /// A sound.
@@ -345,8 +348,7 @@ enum Event {
         calls: i32,
     },
     Effect(Action),
-    /// No effect: `Aff Env ON/OFF`, `Degats On/Off`, `N-Chrono Inter/Tour`, or what cannot be
-    /// read.
+    /// No effect: `Aff Env ON/OFF`, `Degats On/Off`, `N-Chrono Inter`, or what cannot be read.
     Nothing,
 }
 
@@ -565,7 +567,8 @@ pub struct Scripting<'a> {
 
 impl Scripting<'_> {
     /// Runs the chains of the car's crossings not run yet, as `racer`, and notes their effects on
-    /// the car. The tunnel and the wrong-way check, which concern the car alone, take effect here.
+    /// the car. The tunnel, the wrong-way check and the lap line's move of the graph place, which
+    /// concern the car alone, take effect here.
     pub fn run_crossings(&mut self, car: &mut Car, racer: Racer, graph: Option<&Graph>) {
         let new = car.crossings[car.scripted.min(car.crossings.len())..].to_vec();
         car.scripted = car.crossings.len();
@@ -575,6 +578,10 @@ impl Scripting<'_> {
                     Action::Tunnel(TunnelEvent::Enter) => car.in_tunnel = true,
                     Action::Tunnel(TunnelEvent::Leave) => car.in_tunnel = false,
                     Action::WrongWay(check) => car.switch_wrong_way(check, graph),
+                    Action::Timing(Timing::LapLine) => {
+                        car.cross_the_line(graph, Graph::past_the_line);
+                    }
+                    Action::LineBackwards => car.cross_the_line(graph, Graph::before_the_line),
                     _ => {}
                 }
                 car.effects.push(Effect { crossing, action });

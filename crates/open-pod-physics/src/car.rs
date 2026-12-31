@@ -254,6 +254,8 @@ pub struct Car {
     pub graph_position: Option<GraphPosition>,
     /// Where the graph position was last looked at.
     pub(crate) graph_checked_at: FixedVec3,
+    /// Checks until the graph position may be found again by a search.
+    pub(crate) relocation_countdown: i16,
 }
 
 /// The chassis' inertia, as a box of the full extents; the yaw's halved.
@@ -423,6 +425,7 @@ impl Car {
             going_forward: true,
             graph_position: None,
             graph_checked_at: FixedVec3::ZERO,
+            relocation_countdown: 0,
         };
         car.reset();
         car

@@ -25,6 +25,19 @@ const CHECK_DISTANCE: Fixed = Fixed::from_raw(655_359);
 const START_DISTANCE: Fixed = Fixed::from_int(500);
 /// A place this close before the line is moved past it when the car crosses it.
 const LINE_REACH: Fixed = Fixed::from_int(500);
+/// A slide walks the line while it stays this close to the car, flat.
+const SLIDE_REACH: Fixed = Fixed::from_int(100);
+/// A slide's step: on until the lap distance changed by this much.
+const SLIDE_STEP: Fixed = Fixed::from_int(30);
+/// Points a slide's step passes at most, and steps a walk takes at most.
+const SLIDE_POINTS: u32 = 10;
+
+/// Which way a slide walks the line.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Walk {
+    On,
+    Back,
+}
 
 /// Where a car is on the track graph: an arc and a point on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -77,6 +90,12 @@ impl Search {
         let gap = (self.lap - distance).abs();
         self.wrap.map_or(gap, |length| gap.min(length - gap))
     }
+}
+
+/// `|dx| + |dy| + |dz|`.
+fn manhattan(a: FixedVec3, b: FixedVec3) -> Fixed {
+    let d = a - b;
+    d.x.abs() + d.y.abs() + d.z.abs()
 }
 
 /// `max(|dx|, |dy|, 4·|dz|)`.
@@ -349,6 +368,270 @@ impl Graph {
             at = next;
         }
         at
+    }
+
+    /// A place moved back before the line, as the game moves a racer's when it crosses the line
+    /// backwards: within [`LINE_REACH`] after it, stepped back point by point until before half the
+    /// lap. Elsewhere unchanged.
+    #[must_use]
+    pub fn before_the_line(&self, at: GraphPosition) -> GraphPosition {
+        if self.length() - self.distance(at) >= LINE_REACH {
+            return at;
+        }
+        let half = Fixed::from_raw(self.length().raw() >> 1);
+        let mut at = at;
+        while self.distance(at) > half {
+            let Some(back) = self.step_back_one(at) else {
+                break;
+            };
+            at = back;
+        }
+        at
+    }
+
+    /// A position's point.
+    #[must_use]
+    pub(crate) fn point(&self, at: GraphPosition) -> FixedVec3 {
+        let points = self.arc_points(at.arc);
+        points[at.index.min(points.len() - 1)]
+    }
+
+    /// Whether an arc leaves a fork: its node has more arcs leaving, or neighbours.
+    pub(crate) fn leaves_fork(&self, arc: usize) -> bool {
+        let node = &self.source.nodes[self.arcs[arc].parent];
+        node.outgoing.len() > 1 || node.neighbour.is_some()
+    }
+
+    /// The point after a position's. At an arc's end: the next arc's first point; where several
+    /// leave, the node they leave (the game sums their first points, then drops the sum).
+    pub(crate) fn next_point(&self, at: GraphPosition) -> FixedVec3 {
+        let points = self.arc_points(at.arc);
+        if at.index + 1 < points.len() {
+            return points[at.index + 1];
+        }
+        let child = self.arcs[at.arc].child;
+        match self.outgoing(child) {
+            [] => FixedVec3::ZERO,
+            &[next] => self.arc_points(next)[0],
+            _ => self.source.nodes[child].position,
+        }
+    }
+
+    /// The point before a position's. At an arc's start: the mean of the entering arcs' last
+    /// points.
+    pub(crate) fn previous_point(&self, at: GraphPosition) -> FixedVec3 {
+        if at.index > 0 {
+            return self.arc_points(at.arc)[at.index - 1];
+        }
+        let entering = self.incoming(self.arcs[at.arc].parent);
+        let mut sum = FixedVec3::ZERO;
+        for &arc in entering {
+            sum += *self.arc_points(arc).last().unwrap_or(&FixedVec3::ZERO);
+        }
+        let count = i32::try_from(entering.len()).unwrap_or(1).max(1);
+        FixedVec3::from_raw(
+            sum.x.raw() / count,
+            sum.y.raw() / count,
+            sum.z.raw() / count,
+        )
+    }
+
+    /// One step forward of a racer's check: on along the arc while the next point is closer (3-D
+    /// Manhattan). At its end, onto the last arc leaving whose first point is closer, or which the
+    /// car is past. Kept only when the lap distance falls: the step never crosses the line.
+    #[must_use]
+    pub(crate) fn step_forward(&self, at: GraphPosition, centre: FixedVec3) -> GraphPosition {
+        let points = self.arc_points(at.arc);
+        let last = points.len() - 1;
+        let next = if at.index < last {
+            let mut index = at.index;
+            while index < last
+                && manhattan(centre, points[index + 1]) < manhattan(centre, points[index])
+            {
+                index += 1;
+            }
+            (index != at.index).then_some(GraphPosition { arc: at.arc, index })
+        } else {
+            let here = manhattan(centre, points[at.index]);
+            let mut chosen = None;
+            for &arc in self.outgoing(self.arcs[at.arc].child) {
+                let first = GraphPosition { arc, index: 0 };
+                let point = self.point(first);
+                let along = self.next_point(first) - point;
+                if manhattan(centre, point) < here || (centre - point).dot(along) >= Fixed::ZERO {
+                    chosen = Some(first);
+                }
+            }
+            chosen
+        };
+        next.filter(|&n| self.distance(n) < self.distance(at))
+            .unwrap_or(at)
+    }
+
+    /// One step back, the mirror of [`Self::step_forward`]: back while the previous point is
+    /// closer; at an arc's start onto the last entering arc whose last point is closer, or which
+    /// the car is behind. Kept only when the lap distance grows.
+    #[must_use]
+    pub(crate) fn step_back(&self, at: GraphPosition, centre: FixedVec3) -> GraphPosition {
+        let points = self.arc_points(at.arc);
+        let previous = if at.index > 0 {
+            let mut index = at.index;
+            while index > 0
+                && manhattan(centre, points[index - 1]) < manhattan(centre, points[index])
+            {
+                index -= 1;
+            }
+            (index != at.index).then_some(GraphPosition { arc: at.arc, index })
+        } else {
+            let here = manhattan(centre, points[0]);
+            let mut chosen = None;
+            for &arc in self.incoming(self.arcs[at.arc].parent) {
+                let end = GraphPosition {
+                    arc,
+                    index: self.arc_points(arc).len() - 1,
+                };
+                let point = self.point(end);
+                let along = point - self.previous_point(end);
+                if manhattan(centre, point) < here || (centre - point).dot(along) <= Fixed::ZERO {
+                    chosen = Some(end);
+                }
+            }
+            chosen
+        };
+        previous
+            .filter(|&p| self.distance(p) > self.distance(at))
+            .unwrap_or(at)
+    }
+
+    /// A slide along the line, forward, then back: where the line turns back towards the car within
+    /// reach, as at a hairpin, onto the first point there under half `reach` (`|dx| + |dy| +
+    /// 2·|dz|`, the car's from its point). Each fork's branches are walked in turn.
+    #[must_use]
+    pub(crate) fn slide(
+        &self,
+        at: GraphPosition,
+        centre: FixedVec3,
+        reach: Fixed,
+    ) -> Option<GraphPosition> {
+        self.slide_walk(at, centre, reach, Walk::On)
+            .or_else(|| self.slide_walk(at, centre, reach, Walk::Back))
+    }
+
+    fn slide_walk(
+        &self,
+        at: GraphPosition,
+        centre: FixedVec3,
+        reach: Fixed,
+        walk: Walk,
+    ) -> Option<GraphPosition> {
+        let origin = self.point(at);
+        let along = match walk {
+            Walk::On => origin - self.previous_point(at),
+            Walk::Back => self.next_point(at) - origin,
+        };
+        let half = reach.sar(1);
+        let mut branches = 1;
+        let mut branch = 0;
+        while branch < branches {
+            let mut walked = at;
+            let mut points = 0;
+            loop {
+                points += 1;
+                let stepped = self.slide_step(&mut walked, walk, branch, &mut branches);
+                let point = self.point(walked);
+                let d = point - centre;
+                let flat = d.x.abs() + d.y.abs();
+                let ahead = match walk {
+                    Walk::On => point - origin,
+                    Walk::Back => origin - point,
+                };
+                let turned = ahead.x * along.x + ahead.y * along.y <= Fixed::ZERO;
+                if !turned && flat < SLIDE_REACH && stepped && points < SLIDE_POINTS {
+                    continue;
+                }
+                if turned && flat + d.z.abs().shl(1) < half {
+                    return Some(walked);
+                }
+                break;
+            }
+            branch += 1;
+        }
+        None
+    }
+
+    /// A slide's step: on (back) point by point until the lap distance changed by
+    /// [`SLIDE_STEP`], or [`SLIDE_POINTS`] passed. At a fork onto `branch`, its first met fork
+    /// setting how many branches there are. `false` at the line's end or across the line, where
+    /// it steps back once.
+    fn slide_step(
+        &self,
+        at: &mut GraphPosition,
+        walk: Walk,
+        branch: usize,
+        branches: &mut usize,
+    ) -> bool {
+        let start = self.distance(*at);
+        let mut points = 0;
+        loop {
+            points += 1;
+            let fork = match walk {
+                Walk::On if at.index + 1 == self.arc_points(at.arc).len() => {
+                    self.outgoing(self.arcs[at.arc].child)
+                }
+                Walk::Back if at.index == 0 => self.incoming(self.arcs[at.arc].parent),
+                _ => &[],
+            };
+            if fork.len() > 1 {
+                if *branches == 1 {
+                    *branches = fork.len();
+                }
+                let arc = *fork.get(branch).unwrap_or(&fork[0]);
+                let index = match walk {
+                    Walk::On => 0,
+                    Walk::Back => self.arc_points(arc).len() - 1,
+                };
+                *at = GraphPosition { arc, index };
+            } else {
+                let next = match walk {
+                    Walk::On => self.step_on(*at),
+                    Walk::Back => self.step_back_one(*at),
+                };
+                let Some(next) = next else {
+                    return false;
+                };
+                *at = next;
+            }
+            let gained = match walk {
+                Walk::On => start - self.distance(*at),
+                Walk::Back => self.distance(*at) - start,
+            };
+            if gained <= Fixed::ZERO {
+                let undone = match walk {
+                    Walk::On => self.step_back_one(*at),
+                    Walk::Back => self.step_on(*at),
+                };
+                *at = undone.unwrap_or(*at);
+                return false;
+            }
+            if gained >= SLIDE_STEP || points >= SLIDE_POINTS {
+                return true;
+            }
+        }
+    }
+
+    /// The point before: on the arc, or the first arc entering its start at its last point.
+    fn step_back_one(&self, at: GraphPosition) -> Option<GraphPosition> {
+        if at.index > 0 {
+            return Some(GraphPosition {
+                arc: at.arc,
+                index: at.index - 1,
+            });
+        }
+        let &arc = self.incoming(self.arcs[at.arc].parent).first()?;
+        Some(GraphPosition {
+            arc,
+            index: self.arc_points(arc).len() - 1,
+        })
     }
 
     /// The next point: on the arc, or the first arc leaving its end at its first point.

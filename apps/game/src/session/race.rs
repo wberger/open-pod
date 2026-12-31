@@ -312,11 +312,11 @@ impl Session {
 
     /// A racer's place on the track graph as the ranking reads it, and where it was checked. A
     /// computer driver at the wheel, a human's too, keeps its own, as the original's single place,
-    /// looked at every tick: the car's lags behind (`Graph::follow` at the wrong-way checks).
+    /// looked at every tick: the car's lags behind (stepped at the wrong-way checks only).
     ///
     /// In a counted lap's first sector the place counts as past the line, as the game moves it
-    /// there at the crossing. The nearest point may still lie before the line, at the lap's end:
-    /// read as it is, the racer would lead those that crossed long before.
+    /// there at the crossing. The car's own is moved there; a driver's may still lie before the
+    /// line, at the lap's end: read as it is, the racer would lead those that crossed long before.
     pub(super) fn graph_seen(&self, racer: usize) -> Option<GraphSeen> {
         let car = &self.cars[racer];
         let driver = match self.seat(racer) {

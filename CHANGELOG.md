@@ -21,6 +21,11 @@ Each release's section is its release notes on GitHub.
   `rumble = "off"` in `settings.toml` turns it off; Shift+F switches it during a race. Linux and
   Windows.
 
+### Race
+
+* No false "wrong way" sign: on SKYRACE's lane under the upper road, and right after the lap
+  line, e.g. on DOWNTOWN. The car's place on the track is followed as in the original.
+
 ## 1.4.0
 
 Plays from a POD disc image or GOG's installer: a setup wizard imports the game's data and music,
