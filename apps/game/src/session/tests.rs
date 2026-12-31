@@ -1577,3 +1577,61 @@ fn resimulated_ticks_do_not_rumble_again() {
     }
     assert_eq!(session.rumble.drain().count(), 0);
 }
+
+/// Long enough for some wrong-way checks: 5 s.
+const CHECKED_TICKS: usize = 5 * 60;
+
+/// The wrong-way check runs for the humans only, as the game's: a computer driver's car never
+/// moves its check position.
+#[test]
+fn only_the_humans_are_checked() {
+    let Some(mut s) = race_with_rivals() else {
+        return;
+    };
+    let start: Vec<FixedVec3> = s.cars.iter().map(Car::graph_checked_at).collect();
+    let driving = [Driving::held(open_pod_physics::Input::ACCELERATE)];
+    for _ in 0..CHECKED_TICKS {
+        s.step_tick(&driving, &[], TickRun::First);
+    }
+    let humans = s.humans.len();
+    assert_ne!(s.cars[PLAYER].graph_checked_at(), start[PLAYER]);
+    for (car, start) in s.cars.iter().zip(start).skip(humans) {
+        assert_eq!(car.graph_checked_at(), start);
+    }
+}
+
+/// The check runs after the whole step, as the game's after its frame: it reads the car where
+/// the collisions left it.
+#[test]
+fn a_check_reads_the_car_after_the_collisions() {
+    let Some((mut s, _)) = two_humans() else {
+        return;
+    };
+    let driving = [Driving::held(open_pod_physics::Input::ACCELERATE); 2];
+    for _ in 0..CHECKED_TICKS {
+        s.step_tick(&driving, &[], TickRun::First);
+    }
+
+    // A check due, with the other human's car in the way.
+    let ahead = s.cars[PLAYER].rot[0].scale(Fixed::from_int(20));
+    let other = s.humans.len() - 1;
+    s.cars[PLAYER].pos += ahead;
+    s.cars[other].pos = s.cars[PLAYER].pos;
+    s.step_tick(&driving, &[], TickRun::First);
+    assert_eq!(s.cars[PLAYER].graph_checked_at(), s.cars[PLAYER].pos);
+}
+
+/// A human's car under a pilot is still checked, as the game checks the humans' racers.
+#[test]
+fn a_pilot_at_the_wheel_is_still_checked() {
+    let Some(mut s) = race_with_rivals() else {
+        return;
+    };
+    s.hand_over(PLAYER, Controller::Computer);
+    assert!(s.humans[PLAYER].pilot.is_some());
+    let start = s.cars[PLAYER].graph_checked_at();
+    for _ in 0..CHECKED_TICKS {
+        s.step_tick(&[Driving::default()], &[], TickRun::First);
+    }
+    assert_ne!(s.cars[PLAYER].graph_checked_at(), start);
+}

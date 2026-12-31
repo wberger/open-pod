@@ -49,6 +49,7 @@ fn start_at(difficulty: Difficulty) -> Option<(Car, CollisionWorld)> {
 fn run(car: &mut Car, world: &CollisionWorld, input: Input, ticks: u32) {
     for _ in 0..ticks {
         car.tick(input, world, TICK_DT);
+        car.check_wrong_way(world);
     }
 }
 

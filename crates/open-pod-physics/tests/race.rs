@@ -179,6 +179,7 @@ fn two_laps_along_the_line_are_counted_and_timed() {
             state: &mut state,
         };
         scripting.run_crossings(&mut car, racer, world.graph.as_ref());
+        car.check_wrong_way(&world);
         race.update(&car.effects, TICK_DT);
 
         messages.extend(race.messages.iter().copied());

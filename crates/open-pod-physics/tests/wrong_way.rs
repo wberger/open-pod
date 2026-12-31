@@ -116,6 +116,7 @@ fn skyrace_return_lane_under_the_upper_road_is_the_right_way() {
             car.pos = at;
             car.tick(Input::default(), &world, TICK_DT);
             car.pos = at;
+            car.check_wrong_way(&world);
 
             let place = car.graph_position.expect("a place");
             assert_eq!(place.arc, LOWER_BRANCH, "{beside} beside, at {at:?}");
@@ -199,8 +200,8 @@ fn most_wrong_way(track_id: &str, ticks: u32) -> Option<u32> {
     Some(most)
 }
 
-/// A computer driver's tick as the game runs it: the step, the crossings' chains, then the line
-/// followed with the reveals the chains made.
+/// A computer driver's tick as the game runs it: the step, the crossings' chains, the wrong-way
+/// check, then the line followed with the reveals the chains made.
 fn drive(
     driver: &mut AiDriver,
     me: usize,
@@ -217,6 +218,8 @@ fn drive(
     };
     let graph = race.world.graph.as_ref();
     Scripting { script, state }.run_crossings(&mut cars[me], racer, graph);
+    // Checked as a human's car would be: its path stands in for a player's.
+    cars[me].check_wrong_way(race.world);
     let race = RaceView {
         shortcut_reveals: state.shortcut_reveals(),
         ..*race

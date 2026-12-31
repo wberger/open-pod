@@ -517,8 +517,8 @@ impl Session {
         self.ticks += 1;
     }
 
-    /// The race frame's order: every racer's tick, the repairs, the collisions; then the race's
-    /// state.
+    /// The race frame's order: every racer's tick, the repairs, the collisions, the humans'
+    /// wrong-way checks; then the race's state.
     fn drive_cars(&mut self) {
         let humans = self.humans.len();
         let before: Vec<FixedVec3> = (self.cars[..humans].iter())
@@ -549,6 +549,10 @@ impl Session {
             self.run_crossings(racer);
         }
         self.answer_pushes();
+        // After the whole step, for the humans only, a pilot's too, as the game's.
+        for car in &mut self.cars[..humans] {
+            car.check_wrong_way(&self.world);
+        }
         self.hand_overs();
         self.update_race();
     }

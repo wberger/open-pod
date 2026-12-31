@@ -197,10 +197,6 @@ impl Car {
         self.cross_beacons(world, chassis_before);
         self.update_sounds();
         self.check_stuck(world, dt);
-        // `Wrong-Way OFF` leaves the car out of the checks, its graph place too.
-        if self.wrong_way_check == WrongWayCheck::On {
-            self.update_graph_position(world);
-        }
         self.drift_smoke();
     }
 
@@ -293,6 +289,15 @@ impl Car {
     ) {
         if let (Some(graph), Some(at)) = (graph, self.graph_position) {
             self.graph_position = Some(over(graph, at));
+        }
+    }
+
+    /// The wrong-way check, for a human's car once a tick after the whole step: the cars' ticks,
+    /// the collisions and the crossings' chains, as the game checks after its frame. `Wrong-Way
+    /// OFF` leaves the car out, its graph place too.
+    pub fn check_wrong_way(&mut self, world: &CollisionWorld) {
+        if self.wrong_way_check == WrongWayCheck::On {
+            self.update_graph_position(world);
         }
     }
 
