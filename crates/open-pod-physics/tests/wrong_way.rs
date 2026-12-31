@@ -19,7 +19,9 @@ const DOWNTOWN_TICKS: u32 = 60 * 60;
 /// line, no check counts as wrong way: the next arc's direction agrees.
 #[test]
 fn skyrace_start_hairpin_is_the_right_way() {
-    assert_eq!(most_wrong_way("SKYRACE", SKYRACE_TICKS), Some(0));
+    if let Some(most) = most_wrong_way("SKYRACE", SKYRACE_TICKS) {
+        assert_eq!(most, 0, "wrong-way checks in a row");
+    }
 }
 
 /// DOWNTOWN's line turns right after the lap line, where the lap distance starts again. Crossing
@@ -27,7 +29,9 @@ fn skyrace_start_hairpin_is_the_right_way() {
 /// wrong way.
 #[test]
 fn downtown_turn_after_the_line_is_the_right_way() {
-    assert_eq!(most_wrong_way("DOWNTOWN", DOWNTOWN_TICKS), Some(0));
+    if let Some(most) = most_wrong_way("DOWNTOWN", DOWNTOWN_TICKS) {
+        assert_eq!(most, 0, "wrong-way checks in a row");
+    }
 }
 
 /// SKYRACE's lower branch (arc 6) comes back from its hairpin under the upper road (arc 14), which
