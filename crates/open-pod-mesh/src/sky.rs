@@ -313,7 +313,13 @@ impl Panorama {
         let position = (u >> 7) as usize % PANORAMA_LENGTH;
         let height =
             ((tan - self.tan_start) / (self.tan_end - self.tan_start) * PANORAMA_HEIGHT) as usize;
-        Some(match self.layout {
+        Some(self.page_texel(position, height))
+    }
+
+    /// Page texel `(x, y)` of `position` along the horizon and `height` from the band's lower
+    /// edge.
+    fn page_texel(&self, position: usize, height: usize) -> (usize, usize) {
+        match self.layout {
             PanoramaLayout::Interleaved => (
                 position % PANORAMA_COLUMNS * PANORAMA_COLUMN + height,
                 position / PANORAMA_COLUMNS,
@@ -322,8 +328,49 @@ impl Panorama {
                 position % PANORAMA_STRIP,
                 position / PANORAMA_STRIP * PANORAMA_COLUMN + PANORAMA_HEIGHT as usize - height,
             ),
-        })
+        }
     }
+
+    /// The picture as a straight band, for one texel lookup or the GPU's filtering instead of
+    /// the page's layout: column `p` is position `p` along the horizon, row `h` the height from
+    /// the band's lower edge.
+    ///
+    /// ```text
+    ///  BL3 page (sideways, 4 positions a row)       band, 1024 × 64
+    ///  row p/4: [p h0…h63][p+1 h0…h63][…][…]   ─▶   row 63 │ top of the band
+    ///  BL4 page (upright, 4 strips of 256)                 │
+    ///  strip p/256, x p%256, top row first      ─▶   row 0  │ lower edge   column = position
+    /// ```
+    pub fn band(&self, alpha: BandAlpha) -> RgbaImage {
+        let mut band = RgbaImage::filled(PANORAMA_LENGTH, PANORAMA_COLUMN, [0; 4]);
+        for height in 0..PANORAMA_COLUMN {
+            for (position, texel) in band.row_mut(height).iter_mut().enumerate() {
+                let (column, row) = self.page_texel(position, height);
+                let [r, g, b, a] = self.image.get(column, row);
+                *texel = match alpha {
+                    BandAlpha::Straight => [r, g, b, a],
+                    BandAlpha::Premultiplied => {
+                        [premultiply(r, a), premultiply(g, a), premultiply(b, a), a]
+                    }
+                };
+            }
+        }
+        band
+    }
+}
+
+/// How a [`Panorama::band`] keeps its colours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BandAlpha {
+    /// As the page: for looking up single texels.
+    Straight,
+    /// Multiplied by their alpha: for filtering, so keyed texels add no colour.
+    Premultiplied,
+}
+
+/// `colour · alpha / 255`, rounded.
+fn premultiply(colour: u8, alpha: u8) -> u8 {
+    ((u16::from(colour) * u16::from(alpha) + 127) / 255) as u8
 }
 
 /// Sky, panorama and sun of a track.
@@ -711,6 +758,45 @@ mod tests {
             tan_end: 0.5,
             layout: PanoramaLayout::Interleaved,
         }
+    }
+
+    /// Position and height of [`marked`]'s texel.
+    const MARK: (usize, usize) = (518, 10);
+
+    /// A page with one marked texel, where `layout` keeps [`MARK`].
+    fn marked(layout: PanoramaLayout) -> Panorama {
+        let mut image = RgbaImage::filled(256, 256, [0; 4]);
+        let (p, h) = MARK;
+        let (x, y) = match layout {
+            PanoramaLayout::Interleaved => (p % 4 * 64 + h, p / 4),
+            PanoramaLayout::Strips => (p % 256, p / 256 * 64 + 63 - h),
+        };
+        image.row_mut(y)[x] = [200, 100, 50, 128];
+        Panorama {
+            image,
+            layout,
+            ..panorama()
+        }
+    }
+
+    /// Both pages give the same band: column = position, row = height from the lower edge.
+    #[test]
+    fn the_band_is_straight_in_both_layouts() {
+        for layout in [PanoramaLayout::Interleaved, PanoramaLayout::Strips] {
+            let band = marked(layout).band(BandAlpha::Straight);
+            assert_eq!((band.width(), band.height()), (1024, 64));
+            assert_eq!(band.get(MARK.0, MARK.1), [200, 100, 50, 128]);
+            assert_eq!(band.get(MARK.0, MARK.1 + 1), [0; 4]);
+            let premultiplied = marked(layout).band(BandAlpha::Premultiplied);
+            assert_eq!(premultiplied.get(MARK.0, MARK.1), [100, 50, 25, 128]);
+        }
+    }
+
+    #[test]
+    fn premultiplying_keeps_opaque_and_clears_keyed_texels() {
+        assert_eq!(premultiply(200, 255), 200);
+        assert_eq!(premultiply(200, 0), 0);
+        assert_eq!(premultiply(255, 128), 128);
     }
 
     #[test]

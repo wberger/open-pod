@@ -5,7 +5,7 @@ use open_pod_mesh::TriMesh;
 use open_pod_mesh::glide_flare::{RAY_GREY, RAY_START_ALPHA, Ray, Sprite};
 use open_pod_mesh::light::RenderProfile;
 use open_pod_mesh::sky::{
-    FlareTriangle, HORIZON_SIN, HorizonFill, Panorama, PanoramaLayout, SKY_EDGE_FADE, SKY_NEAR,
+    BandAlpha, FlareTriangle, HORIZON_SIN, HorizonFill, Panorama, SKY_EDGE_FADE, SKY_NEAR,
     SkyPlane, SkyStyle, SkyTint, SkyView, centred_scale,
 };
 use raylib::prelude::*;
@@ -134,28 +134,14 @@ uniform sampler2D texture0;
 uniform vec3 eye;
 uniform float tanStart;
 uniform float tanEnd;
-uniform int strips;
 uniform int extended;
 out vec4 finalColor;
 const float PI = 3.14159265;
 const float LAST_ROW = 63.0;
+// The band (open_pod_mesh::sky::Panorama::band): a column per position, a row per height.
+const vec2 BAND = vec2(1024.0, 64.0);
 // Extended: band rows over which the image's edges fade into the sky.
 const float EDGE_FADE = 6.0;
-// Page texel of position p along the horizon and height h, wrapped along the horizon.
-// BL3: row p / 4, column p % 4, height along x from the lower edge.
-// BL4: strip p / 256, x p % 256, band top at the strip top.
-vec4 bandTexel(float p, float h) {
-    p = mod(p, 1024.0);
-    h = clamp(h, 0.0, LAST_ROW);
-    vec2 texel = strips != 0
-        ? vec2(mod(p, 256.0), floor(p / 256.0) * 64.0 + LAST_ROW - h)
-        : vec2(mod(p, 4.0) * 64.0 + h, floor(p / 4.0));
-    return texelFetch(texture0, ivec2(texel), 0);
-}
-vec4 premultiplied(float p, float h) {
-    vec4 c = bandTexel(p, h);
-    return vec4(c.rgb * c.a, c.a);
-}
 void main() {
     vec3 dir = worldPos - eye;
     float t = dir.y / max(length(dir.xz), 1e-4);
@@ -169,13 +155,9 @@ void main() {
         if (height > LAST_ROW || height < -EDGE_FADE) {
             discard;
         }
-        vec2 at = vec2(position, max(height, 0.0)) - vec2(0.5);
-        vec2 base = floor(at);
-        vec2 f = at - base;
-        vec4 c = mix(
-            mix(premultiplied(base.x, base.y), premultiplied(base.x + 1.0, base.y), f.x),
-            mix(premultiplied(base.x, base.y + 1.0), premultiplied(base.x + 1.0, base.y + 1.0), f.x),
-            f.y);
+        // Premultiplied and filtered by the GPU, wrapped along the horizon. Below half a row,
+        // the lowest row alone, as if clamped.
+        vec4 c = texture(texture0, vec2(position, max(height, 0.5)) / BAND);
         if (c.a <= 0.0) {
             discard;
         }
@@ -187,7 +169,8 @@ void main() {
     if (t < tanStart || t > tanEnd) {
         discard;
     }
-    vec4 c = bandTexel(floor(floor(u) / 128.0), floor(height));
+    ivec2 texel = ivec2(mod(floor(floor(u) / 128.0), BAND.x), clamp(floor(height), 0.0, LAST_ROW));
+    vec4 c = texelFetch(texture0, texel, 0);
     if (c.a < 0.5) {
         discard;
     }
@@ -261,7 +244,7 @@ impl GpuSky {
         let panorama = sky
             .panorama
             .as_ref()
-            .map(|p| upload_panorama(rl, thread, p, profile, style))
+            .map(|p| upload_panorama(rl, thread, p, style))
             .transpose()?;
         // Glide samples it bilinearly (`grTexFilterMode`).
         let flare = sky
@@ -415,10 +398,14 @@ fn upload_panorama(
     rl: &mut RaylibHandle,
     thread: &RaylibThread,
     panorama: &Panorama,
-    profile: RenderProfile,
     style: SkyStyle,
 ) -> Result<Pass, RenderError> {
-    let texture = GpuTexture::upload(rl, thread, &panorama.image, filtering(profile))?;
+    // The original looks texels up; the extended style filters, so its keyed texels add nothing.
+    let (alpha, sampling) = match style {
+        SkyStyle::Original => (BandAlpha::Straight, Filtering::Nearest),
+        SkyStyle::Extended => (BandAlpha::Premultiplied, Filtering::Bilinear),
+    };
+    let texture = GpuTexture::upload(rl, thread, &panorama.band(alpha), sampling)?;
     let mut shader = rl.load_shader_from_memory(thread, Some(SKY_VS), Some(PANORAMA_FS));
     for (name, value) in [
         ("tanStart", panorama.tan_start),
@@ -429,8 +416,6 @@ fn upload_panorama(
     }
     let loc = shader.get_shader_location("extended");
     shader.set_shader_value(loc, i32::from(style == SkyStyle::Extended));
-    let loc = shader.get_shader_location("strips");
-    shader.set_shader_value(loc, i32::from(panorama.layout == PanoramaLayout::Strips));
     // The band only, and the rows the extended style fades out below it.
     let (start, end) = (panorama.tan_start, panorama.tan_end);
     let below = match style {
