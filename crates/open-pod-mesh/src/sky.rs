@@ -236,6 +236,26 @@ impl SkyShading {
 }
 
 impl SkyPlane {
+    /// What the extended sky settles to by the horizon ([`extended_texture_share`]), 0…1: the
+    /// page's average colour. A centred page has no distance tint, so with a haze it goes to
+    /// white (as BL3 VEITLAND's).
+    pub fn settled_colour(&self, fill: HorizonFill) -> [f32; 3] {
+        if self.centred && fill == HorizonFill::Haze {
+            return [1.0; 3];
+        }
+        let mut sum = [0u64; 3];
+        for y in 0..self.image.height() {
+            for x in 0..self.image.width() {
+                let texel = self.image.get(x, y);
+                for (total, channel) in sum.iter_mut().zip(texel) {
+                    *total += u64::from(channel);
+                }
+            }
+        }
+        let count = (self.image.width() * self.image.height()).max(1) as f64;
+        sum.map(|total| (total as f64 / count / f64::from(u8::MAX)) as f32)
+    }
+
     /// The plane is drawn while the eye is below it by at most 2560 units.
     pub fn is_visible_from(&self, eye: Vec3) -> bool {
         let depth = self.height - eye.y;
@@ -591,6 +611,25 @@ mod tests {
             scroll_per_second: 45.0 / 128.0 * WIND_FRAME_RATE,
             shading: SkyShading::new(23500, -6700),
         }
+    }
+
+    /// Half the page black, half white: grey. A centred page with a haze settles to white.
+    #[test]
+    fn the_sky_settles_to_its_average() {
+        let mut image = RgbaImage::filled(2, 2, [0, 0, 0, 255]);
+        image.row_mut(1).fill([255, 255, 255, 255]);
+        let sky = SkyPlane {
+            image,
+            ..plane(false)
+        };
+        assert_eq!(sky.settled_colour(HorizonFill::Dark), [0.5; 3]);
+        assert_eq!(sky.settled_colour(HorizonFill::Haze), [0.5; 3]);
+        let centred = SkyPlane {
+            centred: true,
+            ..sky
+        };
+        assert_eq!(centred.settled_colour(HorizonFill::Haze), [1.0; 3]);
+        assert_eq!(centred.settled_colour(HorizonFill::Dark), [0.5; 3]);
     }
 
     /// The game's screen, where a flare has its traced pixel sizes.

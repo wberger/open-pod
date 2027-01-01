@@ -51,11 +51,12 @@ uniform int extended;
 uniform float horizonSin;
 uniform float edgeFade;
 uniform int haze;
+// open_pod_mesh::sky::SkyPlane::settled_colour.
+uniform vec3 settled;
 out vec4 finalColor;
 // Extended centred sky: the page rim, and how fast it blurs with the distance beyond it.
 const float RIM = 126.0;
 const float RIM_BLUR = 2.0;
-const float AVERAGE_LOD = 16.0;
 // Tinted rows 192 + k, k = (light >> 7) − 192, factor 128 ± 4k
 // (open_pod_mesh::sky::SkyShading::shade).
 const float BASE_LIGHT = 24704.0;
@@ -103,10 +104,8 @@ void main() {
         }
     }
     if (extended != 0) {
-        // open_pod_mesh::sky::extended_texture_share: the top mipmap is the page's average. A centred
-        // page has no distance tint, so its haze goes to white (as VEITLAND's in BL3).
-        vec4 settled = centred != 0 && haze != 0 ? vec4(1.0) : textureLod(texture0, vec2(0.5), AVERAGE_LOD);
-        c = mix(settled, c, clamp(sinElevation / skyNear, 0.0, 1.0));
+        // open_pod_mesh::sky::extended_texture_share: towards the horizon, the settled colour.
+        c.rgb = mix(settled, c.rgb, clamp(sinElevation / skyNear, 0.0, 1.0));
     }
     vec3 rgb;
     // The extended sky takes PODMMX's tint: Glide's added grey oversaturates towards white.
@@ -368,6 +367,8 @@ fn upload_plane(
     shader.set_shader_value(loc, i32::from(style == SkyStyle::Extended));
     let loc = shader.get_shader_location("haze");
     shader.set_shader_value(loc, i32::from(fill == HorizonFill::Haze));
+    let loc = shader.get_shader_location("settled");
+    shader.set_shader_value(loc, Vector3::from(plane.settled_colour(fill)));
     let loc = shader.get_shader_location("centred");
     shader.set_shader_value(loc, i32::from(plane.centred));
     let loc = shader.get_shader_location("glide");
