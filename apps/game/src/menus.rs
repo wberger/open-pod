@@ -28,7 +28,7 @@ use open_pod_render::GpuMenu;
 use raylib::prelude::*;
 
 use crate::bench::menu::{MenuPlayer, Scene as BenchScene};
-use crate::bench::{self, Section};
+use crate::bench::{self, Pass, Section};
 use crate::championship_files::{self, CarsRecord};
 use crate::cinema::{Cinema, Ending};
 use crate::cli::Cli;
@@ -559,14 +559,17 @@ impl Menus {
         bench::gpu_begin();
         let mut d = rl.begin_drawing(thread);
         d.clear_background(Color::BLACK);
+        bench::gpu_pass(Pass::Clear);
         let screen = (d.get_screen_width(), d.get_screen_height());
         bench::time(Section::MenuDraw, || {
             self.gpu
                 .draw(&mut d, screen, self.front_end.fonts(), &frame);
         });
+        bench::gpu_pass(Pass::Menu);
         bench::time(Section::MenuViews, || {
             self.views.draw(&mut d, screen, &views);
         });
+        bench::gpu_pass(Pass::MenuViews);
         self.stats.mark(Scene::Menu, Phase::Draw);
         bench::time(Section::Swap, move || drop(d));
         bench::gpu_end();

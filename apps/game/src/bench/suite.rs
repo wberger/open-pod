@@ -165,6 +165,7 @@ fn cases() -> Vec<Case> {
         net("net-worst", "worst"),
         menu("main-border", Fixed, "main-border"),
         menu("main-no-border", Fixed, "main-no-border"),
+        no_msaa(menu("main-no-border-no-msaa", Fixed, "main-no-border")),
         menu("options-border", Fixed, "options-border"),
         menu("cars-portrait", Fixed, "cars-portrait"),
         menu("cars-model", Fixed, "cars-model"),

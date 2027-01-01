@@ -23,7 +23,7 @@ use open_pod_render::{
 };
 use raylib::prelude::*;
 
-use crate::bench::{self, Section};
+use crate::bench::{self, Pass, Section};
 use crate::cheats::Labels;
 use crate::frame_stats::{FrameStats, Phase, Scene};
 use crate::headlights::Headlights;
@@ -480,6 +480,7 @@ impl RaceRenderer {
         let clear = open_pod_render::convert::color(self.scene.sky.clear);
         let mut d = rl.begin_drawing(thread);
         d.clear_background(clear);
+        bench::gpu_pass(Pass::Clear);
         for (k, shot) in shots.iter().enumerate() {
             // Cars and objects in this view's light (their highlight follows its camera).
             bench::time(Section::Lighting, || {
@@ -492,17 +493,20 @@ impl RaceRenderer {
             });
         }
         if let Some((frame, shot)) = &rear {
-            // The box: black, and its depth cleared, so the views' depth does not hide the
-            // mirror's picture (a scissored clear).
-            d.begin_scissor_mode(frame.x, frame.y, frame.width, frame.height)
-                .clear_background(Color::BLACK);
-            bench::time(Section::Views, || {
-                self.draw_view(&mut d, session, 0, shot, screen, seconds);
+            bench::gpu_group(Pass::Rear, || {
+                // The box: black, and its depth cleared, so the views' depth does not hide the
+                // mirror's picture (a scissored clear).
+                d.begin_scissor_mode(frame.x, frame.y, frame.width, frame.height)
+                    .clear_background(Color::BLACK);
+                bench::time(Section::Views, || {
+                    self.draw_view(&mut d, session, 0, shot, screen, seconds);
+                });
             });
         }
         bench::time(Section::Hud, || {
             hud.draw(&mut d, &viewports, session, &names);
         });
+        bench::gpu_pass(Pass::Hud);
         stats.mark(Scene::Race, Phase::Draw);
         bench::time(Section::Swap, move || drop(d));
         bench::gpu_end();
@@ -633,6 +637,7 @@ impl RaceRenderer {
             };
             (shot.viewport).project_squeezed(&shot.camera, aspect, screen.1, clip);
             self.sky.draw(&mut d3, shot.eye, seconds);
+            bench::gpu_pass(Pass::Sky);
             self.track.draw(
                 &mut d3,
                 |kind| kind != LayerKind::Mirror,
@@ -640,6 +645,7 @@ impl RaceRenderer {
                 open_pod_render::FillMode::Solid,
                 Culling::Frustum(&params.frustum),
             );
+            bench::gpu_pass(Pass::Track);
             // The cars in the mirror faces: also the one a bonnet camera hides, but no ghosts.
             let poses = (session.humans.iter().enumerate())
                 .map(|(car, _)| (session.car_pose(car), session.body_damage(car)))
@@ -659,9 +665,11 @@ impl RaceRenderer {
                     }
                 },
             );
+            bench::gpu_pass(Pass::Mirrors);
             for trails in &self.trails {
                 trails.draw_marks(&mut d3);
             }
+            bench::gpu_pass(Pass::Marks);
             // A bonnet camera hides the car it watches.
             let hidden = (shot.own_car == OwnCar::Hidden).then(|| session.watched(view));
             for (car, graphics) in self.humans.iter_mut().enumerate() {
@@ -689,12 +697,14 @@ impl RaceRenderer {
                 let near = glam::Vec3::from(pose.chassis).distance(shot.position);
                 graphics.draw_ghost(&mut d3, &pose, ghost_opacity(near), params);
             }
+            bench::gpu_pass(Pass::Cars);
             for trails in &self.trails {
                 trails.draw_smoke(&mut d3);
             }
             if let Some((place, sign)) = shot.sign {
                 self.track.draw_wrong_way(&mut d3, &self.scene, place, sign);
             }
+            bench::gpu_pass(Pass::Smoke);
         }
         Viewport::restore(screen);
         if let Some(flare) = &shot.flare {
@@ -702,6 +712,7 @@ impl RaceRenderer {
             let mut clipped = d.begin_scissor_mode(at.x, at.y, at.width, at.height);
             let mut d2 = clipped.begin_mode2D(at.camera_2d());
             flare.draw(&mut d2, &mut self.sky);
+            bench::gpu_pass(Pass::Flare);
         }
     }
 }

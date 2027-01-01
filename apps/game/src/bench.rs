@@ -10,6 +10,9 @@
 //!                 NetFrame (Restore, Resimulate, Snapshot, Checksum)                                ├─ Swap
 //!  menu ─ MenuUpdate ─ MenuFrame ─ MenuLoad ─ MenuDraw ─ MenuViews ─────────────────────────────────┘
 //!  Frame: the whole of it.    Gpu: what the GPU took for the frame's drawing, beside it.
+//!
+//!  Gpu per pass: Clear ─ per view: Sky ─ Track ─ Mirrors ─ Marks ─ Cars ─ Smoke ─ Flare ─┐
+//!                Rear ─ Hud ─ Present,  or in a menu: Clear ─ Menu ─ MenuViews ─ Present ┘
 //! ```
 
 mod gl;
@@ -19,13 +22,14 @@ pub(crate) mod net;
 pub(crate) mod suite;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
-use gl::GpuTimer;
+use gl::{GpuStamps, GpuTimer};
 pub(crate) use machine::Screen;
 
 /// A race frame's time: exactly one tick (`TICK_DT` is 1092 units of 1/65 ms).
@@ -112,6 +116,55 @@ const SECTIONS: [Section; 22] = [
     Section::Frame,
 ];
 
+/// The GPU's passes, each timed from the end of the one before. A view's passes add up over
+/// the views.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pass {
+    /// The screen cleared.
+    Clear,
+    Sky,
+    /// The track's layers and objects, but its mirrors.
+    Track,
+    /// The mirror faces and the cars in them.
+    Mirrors,
+    /// Skid marks.
+    Marks,
+    /// The cars and ghosts.
+    Cars,
+    /// The tyres' smoke and the wrong-way sign.
+    Smoke,
+    /// The lens flare.
+    Flare,
+    /// The rear-view mirror, all of its passes.
+    Rear,
+    Hud,
+    /// The menu's 2-D.
+    Menu,
+    /// The menu's 3-D views.
+    MenuViews,
+    /// The frame shown: `EndDrawing`, with the MSAA resolve.
+    Present,
+}
+
+const PASSES: [Pass; 13] = [
+    Pass::Clear,
+    Pass::Sky,
+    Pass::Track,
+    Pass::Mirrors,
+    Pass::Marks,
+    Pass::Cars,
+    Pass::Smoke,
+    Pass::Flare,
+    Pass::Rear,
+    Pass::Hud,
+    Pass::Menu,
+    Pass::MenuViews,
+    Pass::Present,
+];
+
+/// A frame's time per pass, in microseconds; `None` where it has not run.
+type PassTimes = [Option<f64>; PASSES.len()];
+
 /// The frames' sections, while benchmarking.
 struct Recorder {
     /// What each frame stands for, in microseconds.
@@ -124,6 +177,11 @@ struct Recorder {
     /// The GPU's times, if the driver tells them, by frame, in microseconds.
     timer: Option<GpuTimer>,
     gpu: Vec<(usize, f64)>,
+    /// The GPU's times per pass, if the driver tells them, by frame.
+    stamps: Option<GpuStamps<Pass>>,
+    passes: Vec<(usize, PassTimes)>,
+    /// The pass all marks count to for now: the rear-view mirror's.
+    group: Option<Pass>,
     /// What else the report tells, as `name: value`.
     notes: Vec<(&'static str, String)>,
 }
@@ -134,6 +192,16 @@ impl Recorder {
         let Some(timer) = &mut self.timer else { return };
         for (frame, time) in timer.take(wait) {
             self.gpu.push((frame, micros(time)));
+        }
+        let Some(stamps) = &mut self.stamps else {
+            return;
+        };
+        for (frame, marks) in stamps.take(wait) {
+            let mut by_pass: PassTimes = [None; PASSES.len()];
+            for (pass, time) in marks {
+                *by_pass[pass as usize].get_or_insert_default() += micros(time);
+            }
+            self.passes.push((frame, by_pass));
         }
     }
 }
@@ -156,6 +224,9 @@ pub(crate) fn start(frame_micros: u64) {
             seen: 0,
             timer,
             gpu: Vec::new(),
+            stamps: GpuStamps::new(),
+            passes: Vec::new(),
+            group: None,
             notes: Vec::new(),
         });
     });
@@ -187,19 +258,54 @@ pub(crate) fn note(name: &'static str, value: String) {
 /// The frame's drawing starts: the GPU is timed from here to [`gpu_end`].
 pub(crate) fn gpu_begin() {
     RECORDER.with_borrow_mut(|recorder| {
-        if let Some(recorder) = recorder
-            && let Some(timer) = &mut recorder.timer
-        {
+        let Some(recorder) = recorder else { return };
+        if let Some(timer) = &mut recorder.timer {
             timer.begin(recorder.seen);
+        }
+        if let Some(stamps) = &mut recorder.stamps {
+            stamps.begin(recorder.seen);
         }
     });
 }
 
-/// The frame's drawing is handed over.
-pub(crate) fn gpu_end() {
+/// `pass` ends here, when benchmarking.
+pub(crate) fn gpu_pass(pass: Pass) {
     RECORDER.with_borrow_mut(|recorder| {
-        if let Some(timer) = recorder.as_mut().and_then(|r| r.timer.as_mut()) {
+        let Some(recorder) = recorder else { return };
+        let pass = recorder.group.unwrap_or(pass);
+        if let Some(stamps) = &mut recorder.stamps {
+            stamps.mark(pass);
+        }
+    });
+}
+
+/// Runs `f`, all of its passes counted to `pass`.
+pub(crate) fn gpu_group<R>(pass: Pass, f: impl FnOnce() -> R) -> R {
+    RECORDER.with_borrow_mut(|recorder| {
+        if let Some(recorder) = recorder {
+            recorder.group = Some(pass);
+        }
+    });
+    let result = f();
+    gpu_pass(pass);
+    RECORDER.with_borrow_mut(|recorder| {
+        if let Some(recorder) = recorder {
+            recorder.group = None;
+        }
+    });
+    result
+}
+
+/// The frame's drawing is handed over: its `Present` pass ends.
+pub(crate) fn gpu_end() {
+    gpu_pass(Pass::Present);
+    RECORDER.with_borrow_mut(|recorder| {
+        let Some(recorder) = recorder else { return };
+        if let Some(timer) = &mut recorder.timer {
             timer.end();
+        }
+        if let Some(stamps) = &mut recorder.stamps {
+            stamps.end();
         }
     });
 }
@@ -250,11 +356,15 @@ pub(crate) fn finish(path: &Path, screen: Screen) -> Result<()> {
         .filter(|&&(frame, _)| frame >= WARM_UP_FRAMES)
         .map(|&(_, time)| time)
         .collect();
-    let report = report(warm, &gpu, &notes);
+    let passes: Vec<PassTimes> = (recorder.passes.iter())
+        .filter(|&&(frame, _)| frame >= WARM_UP_FRAMES)
+        .map(|&(_, times)| times)
+        .collect();
+    let report = report(warm, &gpu, &passes, &notes);
     std::fs::write(path, &report).with_context(|| format!("writing {}", path.display()))?;
 
     let frames_path = frames_path(path);
-    let table = frame_table(&recorder.frames, &recorder.gpu);
+    let table = frame_table(&recorder.frames, &recorder.gpu, &recorder.passes);
     std::fs::write(&frames_path, table)
         .with_context(|| format!("writing {}", frames_path.display()))?;
     log::info!("benchmark written to {}", path.display());
@@ -268,32 +378,55 @@ pub(crate) fn frames_path(report: &Path) -> PathBuf {
 
 const FRAMES_EXTENSION: &str = "frames.csv";
 
-/// Every frame's sections that ran in any, and the GPU's time, in microseconds: a CSV line per
-/// frame, its number first. A section that did not run in a frame is 0; an unknown GPU time empty.
-fn frame_table(frames: &[[Option<f64>; SECTIONS.len()]], gpu: &[(usize, f64)]) -> String {
+/// Every frame's sections that ran in any, the GPU's time, and its passes that ran in any, in
+/// microseconds: a CSV line per frame, its number first. A section or pass that did not run in a
+/// frame is 0; an unknown GPU time empty, as the passes of a frame without stamps.
+fn frame_table(
+    frames: &[[Option<f64>; SECTIONS.len()]],
+    gpu: &[(usize, f64)],
+    passes: &[(usize, PassTimes)],
+) -> String {
     let ran: Vec<usize> = (0..SECTIONS.len())
         .filter(|&k| frames.iter().any(|frame| frame[k].is_some()))
         .collect();
-    let gpu: std::collections::HashMap<usize, f64> = gpu.iter().copied().collect();
+    let pass_columns: Vec<usize> = (0..PASSES.len())
+        .filter(|&k| passes.iter().any(|(_, times)| times[k].is_some()))
+        .collect();
+    let gpu: HashMap<usize, f64> = gpu.iter().copied().collect();
+    let passes: HashMap<usize, PassTimes> = passes.iter().copied().collect();
 
     let mut out = String::from("frame");
     for &k in &ran {
         let _ = write!(out, ",{:?}", SECTIONS[k]);
     }
-    out += ",Gpu\n";
+    out += ",Gpu";
+    for &k in &pass_columns {
+        let _ = write!(out, ",Gpu{:?}", PASSES[k]);
+    }
+    out += "\n";
     for (n, frame) in frames.iter().enumerate() {
         let _ = write!(out, "{n}");
         for &k in &ran {
             let _ = write!(out, ",{:.1}", frame[k].unwrap_or_default());
         }
-        match gpu.get(&n) {
-            Some(time) => {
-                let _ = writeln!(out, ",{time:.1}");
-            }
-            None => out += ",\n",
+        cell(&mut out, gpu.get(&n).copied());
+        let times = passes.get(&n);
+        for &k in &pass_columns {
+            cell(&mut out, times.map(|times| times[k].unwrap_or_default()));
         }
+        out += "\n";
     }
     out
+}
+
+/// A CSV cell of a time that may be unknown.
+fn cell(out: &mut String, time: Option<f64>) {
+    match time {
+        Some(time) => {
+            let _ = write!(out, ",{time:.1}");
+        }
+        None => out.push(','),
+    }
 }
 
 fn micros(time: Duration) -> f64 {
@@ -303,10 +436,12 @@ fn micros(time: Duration) -> f64 {
 /// The first column's head in a report.
 const HEAD_NAME: &str = "section";
 
-/// The report: the notes, then a CSV line per section that ran, and the GPU's, in microseconds.
+/// The report: the notes, then a CSV line per section that ran, the GPU's, and its passes', in
+/// microseconds.
 fn report(
     frames: &[[Option<f64>; SECTIONS.len()]],
     gpu: &[f64],
+    passes: &[PassTimes],
     notes: &[(&'static str, String)],
 ) -> String {
     let mut out = String::new();
@@ -324,6 +459,12 @@ fn report(
     }
     if !gpu.is_empty() {
         row(&mut out, "Gpu", gpu.to_vec());
+    }
+    for (k, pass) in PASSES.iter().enumerate() {
+        if passes.iter().any(|times| times[k].is_some()) {
+            let times = passes.iter().map(|times| times[k].unwrap_or_default());
+            row(&mut out, &format!("Gpu{pass:?}"), times.collect());
+        }
     }
     out
 }
@@ -366,8 +507,14 @@ mod tests {
         first[Section::Frame as usize] = Some(4.0);
         let mut second = [None; SECTIONS.len()];
         second[Section::Frame as usize] = Some(5.0);
-        let table = frame_table(&[first, second], &[(1, 3.5)]);
-        assert_eq!(table, "frame,Views,Frame,Gpu\n0,1.5,4.0,\n1,0.0,5.0,3.5\n");
+        let mut passes = [None; PASSES.len()];
+        passes[Pass::Sky as usize] = Some(1.0);
+        passes[Pass::Present as usize] = Some(2.5);
+        let table = frame_table(&[first, second], &[(1, 3.5)], &[(1, passes)]);
+        assert_eq!(
+            table,
+            "frame,Views,Frame,Gpu,GpuSky,GpuPresent\n0,1.5,4.0,,,\n1,0.0,5.0,3.5,1.0,2.5\n"
+        );
         assert_eq!(
             frames_path(Path::new("/r/race.csv")),
             Path::new("/r/race.frames.csv")
@@ -392,7 +539,9 @@ mod tests {
         frames[1][Section::Hud as usize] = Some(8.0);
         let notes = [("track", "BELTANE".to_owned())];
 
-        let text = report(&frames, &[5.0], &notes);
+        let mut passes = [None; PASSES.len()];
+        passes[Pass::Track as usize] = Some(3.0);
+        let text = report(&frames, &[5.0], &[passes], &notes);
         assert!(text.contains("# track: BELTANE\n"));
         let lines: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
         assert_eq!(
@@ -401,6 +550,7 @@ mod tests {
                 "Physics,20000.0,10000.0,30000.0,30000.0,30000.0,1",
                 "Hud,4.0,0.0,8.0,8.0,8.0,0",
                 "Gpu,5.0,5.0,5.0,5.0,5.0,0",
+                "GpuTrack,3.0,3.0,3.0,3.0,3.0,0",
             ]
         );
     }
