@@ -636,8 +636,10 @@ impl RaceRenderer {
                 far: ClipPlanes::raylib().far.max(f64::from(scene.draw_distance)),
             };
             (shot.viewport).project_squeezed(&shot.camera, aspect, screen.1, clip);
-            self.sky.draw(&mut d3, shot.eye, seconds);
-            bench::gpu_pass(Pass::Sky);
+            self.sky.draw_plane(&mut d3, shot.eye, seconds);
+            bench::gpu_pass(Pass::SkyPlane);
+            self.sky.draw_panorama(&mut d3, shot.eye);
+            bench::gpu_pass(Pass::Panorama);
             self.track.draw(
                 &mut d3,
                 |kind| kind != LayerKind::Mirror,

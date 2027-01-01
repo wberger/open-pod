@@ -11,7 +11,7 @@
 //!  menu ─ MenuUpdate ─ MenuFrame ─ MenuLoad ─ MenuDraw ─ MenuViews ─────────────────────────────────┘
 //!  Frame: the whole of it.    Gpu: what the GPU took for the frame's drawing, beside it.
 //!
-//!  Gpu per pass: Clear ─ per view: Sky ─ Track ─ Mirrors ─ Marks ─ Cars ─ Smoke ─ Flare ─┐
+//!  Gpu per pass: Clear ─ per view: SkyPlane ─ Panorama ─ Track ─ Mirrors ─ Marks ─ Cars ─ Smoke ─ Flare ─┐
 //!                Rear ─ Hud ─ Present,  or in a menu: Clear ─ Menu ─ MenuViews ─ Present ┘
 //! ```
 
@@ -122,7 +122,10 @@ const SECTIONS: [Section; 22] = [
 pub(crate) enum Pass {
     /// The screen cleared.
     Clear,
-    Sky,
+    /// The sky plane.
+    SkyPlane,
+    /// The background panorama, over the plane.
+    Panorama,
     /// The track's layers and objects, but its mirrors.
     Track,
     /// The mirror faces and the cars in them.
@@ -146,9 +149,10 @@ pub(crate) enum Pass {
     Present,
 }
 
-const PASSES: [Pass; 13] = [
+const PASSES: [Pass; 14] = [
     Pass::Clear,
-    Pass::Sky,
+    Pass::SkyPlane,
+    Pass::Panorama,
     Pass::Track,
     Pass::Mirrors,
     Pass::Marks,
@@ -508,12 +512,12 @@ mod tests {
         let mut second = [None; SECTIONS.len()];
         second[Section::Frame as usize] = Some(5.0);
         let mut passes = [None; PASSES.len()];
-        passes[Pass::Sky as usize] = Some(1.0);
+        passes[Pass::SkyPlane as usize] = Some(1.0);
         passes[Pass::Present as usize] = Some(2.5);
         let table = frame_table(&[first, second], &[(1, 3.5)], &[(1, passes)]);
         assert_eq!(
             table,
-            "frame,Views,Frame,Gpu,GpuSky,GpuPresent\n0,1.5,4.0,,,\n1,0.0,5.0,3.5,1.0,2.5\n"
+            "frame,Views,Frame,Gpu,GpuSkyPlane,GpuPresent\n0,1.5,4.0,,,\n1,0.0,5.0,3.5,1.0,2.5\n"
         );
         assert_eq!(
             frames_path(Path::new("/r/race.csv")),

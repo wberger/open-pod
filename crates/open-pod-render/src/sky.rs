@@ -327,25 +327,38 @@ impl GpuSky {
     /// Draws the sky behind everything: call first inside 3-D mode. Neither part writes depth, so
     /// the world drawn afterwards covers them, as in the game.
     pub fn draw<D: RaylibDraw3D + RaylibDraw>(&mut self, d: &mut D, eye: Vec3, seconds: f32) {
-        d.rl_disable_depth_test();
-        d.rl_disable_backface_culling();
+        self.draw_plane(d, eye, seconds);
+        self.draw_panorama(d, eye);
+    }
+
+    /// The sky plane alone, as [`Self::draw`] draws it first.
+    pub fn draw_plane<D: RaylibDraw3D + RaylibDraw>(&mut self, d: &mut D, eye: Vec3, seconds: f32) {
         if let Some((pass, plane)) = &mut self.plane
             && plane.is_visible_from(eye)
         {
             pass.shader
                 .set_shader_value(pass.scroll, seconds * plane.scroll_per_second);
-            pass.shader.set_shader_value(pass.eye, convert::vec3(eye));
-            pass.model.set_transform(Mat4::from_translation(eye));
-            pass.model.draw(d, FillMode::Solid);
+            backdrop(d, pass, eye);
         }
-        if let Some(pass) = &mut self.panorama {
-            pass.shader.set_shader_value(pass.eye, convert::vec3(eye));
-            pass.model.set_transform(Mat4::from_translation(eye));
-            pass.model.draw(d, FillMode::Solid);
-        }
-        d.rl_enable_backface_culling();
-        d.rl_enable_depth_test();
     }
+
+    /// The panorama alone, over the plane.
+    pub fn draw_panorama<D: RaylibDraw3D + RaylibDraw>(&mut self, d: &mut D, eye: Vec3) {
+        if let Some(pass) = &mut self.panorama {
+            backdrop(d, pass, eye);
+        }
+    }
+}
+
+/// A sky pass around the eye, behind everything: no depth test, both sides.
+fn backdrop<D: RaylibDraw3D + RaylibDraw>(d: &mut D, pass: &mut Pass, eye: Vec3) {
+    d.rl_disable_depth_test();
+    d.rl_disable_backface_culling();
+    pass.shader.set_shader_value(pass.eye, convert::vec3(eye));
+    pass.model.set_transform(Mat4::from_translation(eye));
+    pass.model.draw(d, FillMode::Solid);
+    d.rl_enable_backface_culling();
+    d.rl_enable_depth_test();
 }
 
 fn upload_plane(
