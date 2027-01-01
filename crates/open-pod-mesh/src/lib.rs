@@ -32,7 +32,7 @@ pub use animation::{AnimatedFaces, AnimatedObject};
 pub use atlas::TextureAtlas;
 pub use car_light::{CarLighting, LightMode, SurfacePoint};
 pub use headlight::Headlight;
-pub use image::{Rgba, RgbaImage};
+pub use image::{Rgba, RgbaImage, sample_trilinear};
 pub use markers::{MarkerKind, MarkerSet, StartPose, TrackMarkers};
 pub use mirror::Mirrors;
 pub use track::{LayerKind, MovableObject, TrackLayer, TrackScene};

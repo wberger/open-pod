@@ -12,7 +12,7 @@ use open_pod_formats::track::{FLARE_PAGE_SIZE, Track};
 use open_pod_math::Fixed;
 
 use crate::glide_flare::GAME_SCREEN_HEIGHT;
-use crate::{Rgba, RgbaImage, TextureAtlas, color, coords};
+use crate::{Rgba, RgbaImage, TextureAtlas, color, coords, sample_trilinear};
 
 /// Bits of a 16.16 texture coordinate below the texel.
 const TEXEL_SHIFT: i32 = 7;
@@ -39,6 +39,10 @@ const TINT_PER_STEP: u32 = 4;
 const GLIDE_SKY_STEP: u32 = 8;
 /// Bound of the shading intensity (`gouraudIntensity`).
 const SKY_MAX_INTENSITY: i32 = 7000;
+/// Extended centred sky: the page rim's radius in texels, and how fast it blurs with the
+/// distance beyond it (mipmap levels per doubling; `RIM` and `RIM_BLUR` in the plane shader).
+const EXTENDED_RIM: f32 = 126.0;
+const EXTENDED_RIM_BLUR: f32 = 2.0;
 /// The panorama's height spans `8064 >> 7` = 63 texels.
 const PANORAMA_HEIGHT: f32 = 63.0;
 /// Panorama `u` units per half turn (one turn is `131_072`) and its offset.
@@ -87,6 +91,11 @@ pub const HORIZON_SIN: f32 = 0.001;
 /// has there and a weak tint does not rush to full strength in the last degree.
 pub fn extended_tint_distance(above: f32, sin: f32) -> f32 {
     above / sin.max(SKY_NEAR)
+}
+
+/// The elevation tangent of a unit-direction height.
+pub fn tan_of_sin(sin: f32) -> f32 {
+    sin / (1.0 - sin * sin).sqrt()
 }
 
 /// Extended sky: share of the sky's own texture at unit-direction height `sin`; the rest is
@@ -256,6 +265,49 @@ impl SkyPlane {
         sum.map(|total| (total as f64 / count / f64::from(u8::MAX)) as f32)
     }
 
+    /// Extended sky: its colour (0…1) in a view with `heading` (radians, POD `atan2`) and
+    /// unit-direction height `sin`, at or below 10.5°, for the page's `mips`
+    /// ([`RgbaImage::mip_chain`]). As the plane shader, with the eye at height 0: on the
+    /// tracks with a haze the tint is the same over a whole lap.
+    ///
+    /// A centred page gives its rim, blurred the more the lower the view. A world-mapped page
+    /// moves with the eye and the wind, so it gives its settled colour: the tint has whitened
+    /// it by 10.5°, so the texture would change it by a few levels at most.
+    pub fn extended_colour(
+        &self,
+        mips: &[RgbaImage],
+        heading: f32,
+        sin: f32,
+        fill: HorizonFill,
+    ) -> Vec3 {
+        let settled = Vec3::from(self.settled_colour(fill));
+        let texture = if self.centred {
+            let radius = centred_scale() / tan_of_sin(sin.max(HORIZON_SIN));
+            let towards = Vec2::new(heading.cos(), heading.sin());
+            let (at, lod) = if radius > EXTENDED_RIM {
+                let blur = EXTENDED_RIM_BLUR * (radius / EXTENDED_RIM).log2();
+                (towards * EXTENDED_RIM, blur)
+            } else {
+                (towards * radius, 0.0)
+            };
+            sample_trilinear(mips, (Vec2::splat(128.0) + at) / 256.0, lod)
+        } else {
+            settled
+        };
+        let colour = settled.lerp(texture, extended_texture_share(sin));
+
+        // PODMMX's tint (`SkyShading::shade`), unrounded.
+        let step = self
+            .shading
+            .tint_step(extended_tint_distance(self.height, sin));
+        let tint = (TINT_PER_STEP * step) as f32 / TINT_NEUTRAL as f32;
+        let tinted = match self.shading.tint {
+            SkyTint::Whiten => colour + (Vec3::ONE - colour) * tint,
+            SkyTint::Darken => colour * (1.0 - tint),
+        };
+        tinted * fill.brightness(sin)
+    }
+
     /// The plane is drawn while the eye is below it by at most 2560 units.
     pub fn is_visible_from(&self, eye: Vec3) -> bool {
         let depth = self.height - eye.y;
@@ -351,6 +403,49 @@ impl Panorama {
         }
     }
 
+    /// Heading (radians, POD `atan2`) at `position` along the band, fractional: the inverse of
+    /// [`Self::texel`]'s mapping. Column `p`'s centre is at `p + 0.5`.
+    pub fn heading(position: f32) -> f32 {
+        let u = position * f32::from(1u8 << TEXEL_SHIFT);
+        let turn = (2.0 * (u - PANORAMA_U_OFFSET) - PANORAMA_HALF_TURN) / PANORAMA_HALF_TURN;
+        turn * std::f32::consts::PI - std::f32::consts::PI
+    }
+
+    /// Elevation tangent at `height` rows above the band's lower edge, fractional. Row `h`'s
+    /// centre is at `h + 0.5`.
+    pub fn row_tan(&self, height: f32) -> f32 {
+        self.tan_start + height / PANORAMA_HEIGHT * (self.tan_end - self.tan_start)
+    }
+
+    /// Extended sky with a haze: the transparent texels of a [`Self::band`] in rows reaching
+    /// below 10.5° take what `plane` shows behind them, so the plane need not be drawn there.
+    ///
+    /// ```text
+    ///  row 63 ┌──────────────┐
+    ///         │     ██       │  transparent above 10.5°: the plane shows through
+    ///  10.5° ─│─ ─ ▓██▓─ ─ ─ │─
+    ///         │▓▓▓▓████▓▓▓▓▓▓│  transparent below: the plane's colour ▓, opaque
+    ///  row 0  └──────────────┘  the picture █ stays
+    /// ```
+    pub fn bake_haze(&self, band: &mut RgbaImage, plane: &SkyPlane) {
+        let mips = plane.image.mip_chain();
+        let near = tan_of_sin(SKY_NEAR);
+        let rows = (0..band.height()).take_while(|&h| self.row_tan(h as f32) < near);
+        for height in rows {
+            let tan = self.row_tan(height as f32 + 0.5);
+            let sin = tan / (1.0 + tan * tan).sqrt();
+            for (position, texel) in band.row_mut(height).iter_mut().enumerate() {
+                if texel[3] != 0 {
+                    continue;
+                }
+                let heading = Self::heading(position as f32 + 0.5);
+                let colour = plane.extended_colour(&mips, heading, sin, HorizonFill::Haze);
+                let [r, g, b] = colour.to_array().map(unit_to_u8);
+                *texel = [r, g, b, u8::MAX];
+            }
+        }
+    }
+
     /// The picture as a straight band, for one texel lookup or the GPU's filtering instead of
     /// the page's layout: column `p` is position `p` along the horizon, row `h` the height from
     /// the band's lower edge.
@@ -386,6 +481,13 @@ pub enum BandAlpha {
     Straight,
     /// Multiplied by their alpha: for filtering, so keyed texels add no colour.
     Premultiplied,
+}
+
+/// A colour channel 0…1 as 8 bits, rounded.
+fn unit_to_u8(channel: f32) -> u8 {
+    (channel * f32::from(u8::MAX))
+        .round()
+        .clamp(0.0, f32::from(u8::MAX)) as u8
 }
 
 /// `colour · alpha / 255`, rounded.
@@ -473,6 +575,17 @@ impl SkyView {
         } else {
             HorizonFill::Dark
         }
+    }
+
+    /// Whether [`Panorama::bake_haze`] applies: the extended sky with a haze, and a band
+    /// reaching above 10.5°.
+    pub fn bakes_haze(&self, style: SkyStyle) -> bool {
+        style == SkyStyle::Extended
+            && self.horizon_fill() == HorizonFill::Haze
+            && self
+                .panorama
+                .as_ref()
+                .is_some_and(|p| p.tan_end > tan_of_sin(SKY_NEAR))
     }
 
     /// The sun is considered when the view faces it (`view · lightDir < −0.153`).
@@ -611,6 +724,108 @@ mod tests {
             scroll_per_second: 45.0 / 128.0 * WIND_FRAME_RATE,
             shading: SkyShading::new(23500, -6700),
         }
+    }
+
+    /// Whitened by one step of 4/128 (an even shading).
+    fn whitened(colour: Vec3) -> Vec3 {
+        colour + (Vec3::ONE - colour) * 4.0 / 128.0
+    }
+
+    /// A centred page, red to the west (−x) and blue to the east (+x).
+    fn split_plane() -> SkyPlane {
+        let mut image = RgbaImage::filled(256, 256, [255, 0, 0, 255]);
+        for y in 0..256 {
+            image.row_mut(y)[128..].fill([0, 0, 255, 255]);
+        }
+        SkyPlane {
+            image,
+            centred: true,
+            shading: SkyShading::even(1),
+            ..plane(true)
+        }
+    }
+
+    #[test]
+    fn heights_become_tangents() {
+        assert!((tan_of_sin(0.6) - 0.75).abs() < 1e-6);
+        assert!((tan_of_sin(-0.6) + 0.75).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_extended_sky_goes_from_its_rim_to_its_average() {
+        let plane = split_plane();
+        let mips = plane.image.mip_chain();
+        let close = |a: Vec3, b: Vec3| assert!(a.abs_diff_eq(b, 2e-3), "{a} against {b}");
+        let colour =
+            |heading: f32, sin: f32| plane.extended_colour(&mips, heading, sin, HorizonFill::Haze);
+        let (east, west) = (0.0, std::f32::consts::PI);
+
+        // At 10.5°, the rim in that direction; at the horizon, the settled colour (white for a
+        // centred page with a haze); below it, black.
+        close(colour(east, SKY_NEAR), whitened(Vec3::Z));
+        close(colour(west, SKY_NEAR), whitened(Vec3::X));
+        close(colour(east, 0.0), Vec3::ONE);
+        assert_eq!(colour(east, -SKY_EDGE_FADE), Vec3::ZERO);
+
+        // Halfway: half the blurred rim, half white.
+        let rim = sample_trilinear(
+            &mips,
+            Vec2::new(128.0 + EXTENDED_RIM, 128.0) / 256.0,
+            EXTENDED_RIM_BLUR
+                * (centred_scale() / tan_of_sin(SKY_NEAR / 2.0) / EXTENDED_RIM).log2(),
+        );
+        close(
+            colour(east, SKY_NEAR / 2.0),
+            whitened(rim.lerp(Vec3::ONE, 0.5)),
+        );
+    }
+
+    /// Column centres map back to their column, in both layouts.
+    #[test]
+    fn headings_invert_the_band_mapping() {
+        for layout in [PanoramaLayout::Interleaved, PanoramaLayout::Strips] {
+            let pano = Panorama {
+                layout,
+                ..panorama()
+            };
+            for position in [0, 1, 255, 516, 1023] {
+                let heading = Panorama::heading(position as f32 + 0.5);
+                let (x, y) = pano.texel(heading, 0.0).unwrap();
+                assert_eq!(
+                    pano.page_texel(position, 0),
+                    (x, y),
+                    "{layout:?} {position}"
+                );
+            }
+        }
+        let pano = panorama();
+        assert_eq!(pano.row_tan(0.0), pano.tan_start);
+        assert_eq!(pano.row_tan(63.0), pano.tan_end);
+    }
+
+    /// Only transparent texels below 10.5° take the plane's colour.
+    #[test]
+    fn the_haze_fills_the_gaps_below_the_sky() {
+        let pano = marked(PanoramaLayout::Strips);
+        let plane = split_plane();
+        let mut band = pano.band(BandAlpha::Premultiplied);
+        let picture = band.get(MARK.0, MARK.1);
+        pano.bake_haze(&mut band, &plane);
+
+        // 10.5° lies at row 23.4 of a band from 0 to 0.5.
+        let near = tan_of_sin(SKY_NEAR) / 0.5 * 63.0;
+        assert_eq!(near.floor(), 23.0);
+        assert_eq!(band.get(MARK.0, MARK.1), picture);
+        assert_eq!(band.get(0, 23)[3], 255);
+        assert_eq!(band.get(0, 24), [0; 4]);
+
+        // A texel's colour: the plane's at its column's heading and its row's centre.
+        let tan = pano.row_tan(0.5);
+        let sin = tan / (1.0 + tan * tan).sqrt();
+        let mips = plane.image.mip_chain();
+        let expected = plane.extended_colour(&mips, Panorama::heading(0.5), sin, HorizonFill::Haze);
+        let [r, g, b] = expected.to_array().map(unit_to_u8);
+        assert_eq!(band.get(0, 0), [r, g, b, 255]);
     }
 
     /// Half the page black, half white: grey. A centred page with a haze settles to white.

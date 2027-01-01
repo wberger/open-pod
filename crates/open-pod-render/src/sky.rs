@@ -6,7 +6,7 @@ use open_pod_mesh::glide_flare::{RAY_GREY, RAY_START_ALPHA, Ray, Sprite};
 use open_pod_mesh::light::RenderProfile;
 use open_pod_mesh::sky::{
     BandAlpha, FlareTriangle, HORIZON_SIN, HorizonFill, Panorama, SKY_EDGE_FADE, SKY_NEAR,
-    SkyPlane, SkyStyle, SkyTint, SkyView, centred_scale,
+    SkyPlane, SkyStyle, SkyTint, SkyView, centred_scale, tan_of_sin,
 };
 use raylib::prelude::*;
 
@@ -54,7 +54,8 @@ uniform int haze;
 // open_pod_mesh::sky::SkyPlane::settled_colour.
 uniform vec3 settled;
 out vec4 finalColor;
-// Extended centred sky: the page rim, and how fast it blurs with the distance beyond it.
+// Extended centred sky: the page rim, and how fast it blurs with the distance beyond it
+// (open_pod_mesh::sky::SkyPlane::extended_colour).
 const float RIM = 126.0;
 const float RIM_BLUR = 2.0;
 // Tinted rows 192 + k, k = (light >> 7) − 192, factor 128 ± 4k
@@ -134,6 +135,11 @@ uniform vec3 eye;
 uniform float tanStart;
 uniform float tanEnd;
 uniform int extended;
+// Baked haze (open_pod_mesh::sky::Panorama::bake_haze) below a band that starts above the
+// horizon: the plane's colour there, and the height over which it fades to black below.
+uniform int hazeBelow;
+uniform vec3 haze;
+uniform float edgeFade;
 out vec4 finalColor;
 const float PI = 3.14159265;
 const float LAST_ROW = 63.0;
@@ -151,6 +157,14 @@ void main() {
     if (extended != 0) {
         // Filtered with its transparency, so the skyline is soft. Top and bottom fade out, the
         // bottom just below the band, so its lowest row does not streak.
+        float bottom = clamp((height + EDGE_FADE) / EDGE_FADE, 0.0, 1.0);
+        if (hazeBelow != 0 && height < 0.0) {
+            // The lowest row fades out over the haze, as it did over the plane.
+            float bright = clamp(1.0 + dir.y / length(dir) / edgeFade, 0.0, 1.0);
+            vec4 lowest = texture(texture0, vec2(position, 0.5) / BAND);
+            finalColor = vec4(lowest.rgb * bottom + haze * bright * (1.0 - lowest.a * bottom), 1.0);
+            return;
+        }
         if (height > LAST_ROW || height < -EDGE_FADE) {
             discard;
         }
@@ -161,7 +175,6 @@ void main() {
             discard;
         }
         float top = clamp((LAST_ROW - height) / EDGE_FADE, 0.0, 1.0);
-        float bottom = clamp((height + EDGE_FADE) / EDGE_FADE, 0.0, 1.0);
         finalColor = vec4(c.rgb / c.a, c.a * top * bottom);
         return;
     }
@@ -232,18 +245,25 @@ impl GpuSky {
         profile: RenderProfile,
         style: SkyStyle,
     ) -> Result<Self, RenderError> {
+        // The haze baked into the panorama: the plane from 10.5° up only.
+        let baked = sky
+            .plane
+            .as_ref()
+            .zip(sky.panorama.as_ref())
+            .filter(|_| sky.bakes_haze(style));
         let plane = sky
             .plane
             .as_ref()
             .map(|p| {
-                upload_plane(rl, thread, p, profile, style, sky.horizon_fill())
+                let lowest = plane_lowest(style, sky.horizon_fill(), baked.map(|(_, pano)| pano));
+                upload_plane(rl, thread, p, profile, style, sky.horizon_fill(), lowest)
                     .map(|pass| (pass, p.clone()))
             })
             .transpose()?;
         let panorama = sky
             .panorama
             .as_ref()
-            .map(|p| upload_panorama(rl, thread, p, style))
+            .map(|p| upload_panorama(rl, thread, p, style, baked.map(|(plane, _)| plane)))
             .transpose()?;
         // Glide samples it bilinearly (`grTexFilterMode`).
         let flare = sky
@@ -341,6 +361,7 @@ fn upload_plane(
     profile: RenderProfile,
     style: SkyStyle,
     fill: HorizonFill,
+    lowest: f32,
 ) -> Result<Pass, RenderError> {
     let sampling = match style {
         SkyStyle::Original => filtering(profile),
@@ -375,14 +396,7 @@ fn upload_plane(
     shader.set_shader_value(loc, i32::from(profile == RenderProfile::Glide));
     let loc = shader.get_shader_location("whiten");
     shader.set_shader_value(loc, i32::from(s.tint == SkyTint::Whiten));
-    // Down to where the shader last gives colour: the original stops at 10.5°, the extended one
-    // fades to black (the clear colour) 2° below that, or 2° below the horizon with a haze.
-    let lowest = match (style, fill) {
-        (SkyStyle::Original, _) => SKY_NEAR,
-        (SkyStyle::Extended, HorizonFill::Dark) => SKY_NEAR - SKY_EDGE_FADE,
-        (SkyStyle::Extended, HorizonFill::Haze) => -SKY_EDGE_FADE,
-    };
-    let mut mesh = band_cylinder(tan_of_sin(lowest) - BAND_MARGIN, Top::Closed);
+    let mut mesh = band_cylinder(lowest - BAND_MARGIN, Top::Closed);
     mesh.append(&top_cap(), Mat4::IDENTITY);
     let mut model = GpuModel::upload(rl, thread, &mesh, Mat4::IDENTITY)?;
     model.set_material(&texture, &shader);
@@ -395,18 +409,39 @@ fn upload_plane(
     })
 }
 
+/// Elevation tangent down to which the plane's shader gives colour: the original stops at
+/// 10.5°, the extended one fades to black (the clear colour) 2° below that, or 2° below the
+/// horizon with a haze. A haze baked into `baked` covers all below 10.5° but its top row's
+/// filtered edge.
+fn plane_lowest(style: SkyStyle, fill: HorizonFill, baked: Option<&Panorama>) -> f32 {
+    if let Some(pano) = baked {
+        return tan_of_sin(SKY_NEAR) - (pano.row_tan(1.0) - pano.row_tan(0.0));
+    }
+    let sin = match (style, fill) {
+        (SkyStyle::Original, _) => SKY_NEAR,
+        (SkyStyle::Extended, HorizonFill::Dark) => SKY_NEAR - SKY_EDGE_FADE,
+        (SkyStyle::Extended, HorizonFill::Haze) => -SKY_EDGE_FADE,
+    };
+    tan_of_sin(sin)
+}
+
 fn upload_panorama(
     rl: &mut RaylibHandle,
     thread: &RaylibThread,
     panorama: &Panorama,
     style: SkyStyle,
+    baked: Option<&SkyPlane>,
 ) -> Result<Pass, RenderError> {
     // The original looks texels up; the extended style filters, so its keyed texels add nothing.
     let (alpha, sampling) = match style {
         SkyStyle::Original => (BandAlpha::Straight, Filtering::Nearest),
         SkyStyle::Extended => (BandAlpha::Premultiplied, Filtering::Bilinear),
     };
-    let texture = GpuTexture::upload(rl, thread, &panorama.band(alpha), sampling)?;
+    let mut band = panorama.band(alpha);
+    if let Some(plane) = baked {
+        panorama.bake_haze(&mut band, plane);
+    }
+    let texture = GpuTexture::upload(rl, thread, &band, sampling)?;
     let mut shader = rl.load_shader_from_memory(thread, Some(SKY_VS), Some(PANORAMA_FS));
     for (name, value) in [
         ("tanStart", panorama.tan_start),
@@ -417,13 +452,32 @@ fn upload_panorama(
     }
     let loc = shader.get_shader_location("extended");
     shader.set_shader_value(loc, i32::from(style == SkyStyle::Extended));
+
     // The band only, and the rows the extended style fades out below it.
     let (start, end) = (panorama.tan_start, panorama.tan_end);
     let below = match style {
         SkyStyle::Original => 0.0,
         SkyStyle::Extended => PANORAMA_FADE_ROWS / LAST_PANORAMA_ROW * (end - start),
     };
-    let mesh = band_cylinder(start - below - BAND_MARGIN, Top::Open(end + BAND_MARGIN));
+    let mut low = start - below;
+
+    // A baked haze: where the band starts above the haze's end below the horizon, the
+    // panorama draws the haze down to there too, in the plane's colour at the horizon.
+    let haze_end = tan_of_sin(-SKY_EDGE_FADE);
+    if let Some(plane) = baked
+        && start > haze_end
+    {
+        let mips = plane.image.mip_chain();
+        let horizon = plane.extended_colour(&mips, 0.0, 0.0, HorizonFill::Haze);
+        let loc = shader.get_shader_location("haze");
+        shader.set_shader_value(loc, Vector3::from(horizon.to_array()));
+        let loc = shader.get_shader_location("hazeBelow");
+        shader.set_shader_value(loc, 1);
+        let loc = shader.get_shader_location("edgeFade");
+        shader.set_shader_value(loc, SKY_EDGE_FADE);
+        low = low.min(haze_end);
+    }
+    let mesh = band_cylinder(low - BAND_MARGIN, Top::Open(end + BAND_MARGIN));
     let mut model = GpuModel::upload(rl, thread, &mesh, Mat4::IDENTITY)?;
     model.set_material(&texture, &shader);
     Ok(Pass {
@@ -501,11 +555,6 @@ fn top_cap() -> TriMesh {
 fn rim_point(k: usize) -> Vec2 {
     let a = k as f32 / CYLINDER_SEGMENTS as f32 * std::f32::consts::TAU;
     Vec2::from_angle(a) * CYLINDER_RADIUS
-}
-
-/// The elevation tangent of a unit-direction height.
-fn tan_of_sin(sin: f32) -> f32 {
-    sin / (1.0 - sin * sin).sqrt()
 }
 
 /// A quad as two triangles; the shaders compute everything from the position.
@@ -603,11 +652,5 @@ mod tests {
         let (low, high) = heights(&top_cap());
         assert!((low - top).abs() < 1e-6 && (high - top).abs() < 1e-6);
         assert_eq!(top_cap().indices.len(), 3 * CYLINDER_SEGMENTS);
-    }
-
-    #[test]
-    fn heights_become_tangents() {
-        assert!((tan_of_sin(0.6) - 0.75).abs() < 1e-6);
-        assert!((tan_of_sin(-0.6) + 0.75).abs() < 1e-6);
     }
 }
