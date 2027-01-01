@@ -211,12 +211,16 @@ void main() {
 }
 ";
 
-/// Half size of the box around the eye that carries the sky plane's pixels.
-const SKY_BOX_HALF_SIZE: f32 = 10.0;
-/// Radius of the panorama cylinder around the eye and its half height.
+/// Radius of the cylinders around the eye that carry the sky's pixels, and their facets.
 const CYLINDER_RADIUS: f32 = 10.0;
-const CYLINDER_HALF_HEIGHT: f32 = 30.0;
 const CYLINDER_SEGMENTS: usize = 48;
+/// Elevation tangent added beyond a band's edges (about 0.6°): a pixel on the cylinder's edge
+/// lies where the shader gives nothing anyway, with MSAA too.
+const BAND_MARGIN: f32 = 0.01;
+/// Rows the extended panorama fades out below its band (`EDGE_FADE` in its shader).
+const PANORAMA_FADE_ROWS: f32 = 6.0;
+/// The panorama band's last row (`LAST_ROW` in its shader): its height in rows.
+const LAST_PANORAMA_ROW: f32 = 63.0;
 /// Distance at which the sun's screen position is projected.
 const SUN_DISTANCE: f32 = 1000.0;
 
@@ -387,27 +391,15 @@ fn upload_plane(
     shader.set_shader_value(loc, i32::from(profile == RenderProfile::Glide));
     let loc = shader.get_shader_location("whiten");
     shader.set_shader_value(loc, i32::from(s.tint == SkyTint::Whiten));
-    // A box: the upper half is enough for the original sky, the extended one goes on below.
-    let b = SKY_BOX_HALF_SIZE;
-    let low = match style {
-        SkyStyle::Original => 0.0,
-        SkyStyle::Extended => -b,
+    // Down to where the shader last gives colour: the original stops at 10.5°, the extended one
+    // fades to black (the clear colour) 2° below that, or 2° below the horizon with a haze.
+    let lowest = match (style, fill) {
+        (SkyStyle::Original, _) => SKY_NEAR,
+        (SkyStyle::Extended, HorizonFill::Dark) => SKY_NEAR - SKY_EDGE_FADE,
+        (SkyStyle::Extended, HorizonFill::Haze) => -SKY_EDGE_FADE,
     };
-    let corners = [
-        Vec3::new(-b, low, -b),
-        Vec3::new(b, low, -b),
-        Vec3::new(b, low, b),
-        Vec3::new(-b, low, b),
-    ];
-    let top = corners.map(|c| Vec3::new(c.x, b, c.z));
-    let mut mesh = flat_mesh(&top);
-    for k in 0..corners.len() {
-        let next = (k + 1) % corners.len();
-        mesh.append(
-            &flat_mesh(&[corners[k], corners[next], top[next], top[k]]),
-            Mat4::IDENTITY,
-        );
-    }
+    let mut mesh = band_cylinder(tan_of_sin(lowest) - BAND_MARGIN, Top::Closed);
+    mesh.append(&top_cap(), Mat4::IDENTITY);
     let mut model = GpuModel::upload(rl, thread, &mesh, Mat4::IDENTITY)?;
     model.set_material(&texture, &shader);
     Ok(Pass {
@@ -439,24 +431,13 @@ fn upload_panorama(
     shader.set_shader_value(loc, i32::from(style == SkyStyle::Extended));
     let loc = shader.get_shader_location("strips");
     shader.set_shader_value(loc, i32::from(panorama.layout == PanoramaLayout::Strips));
-    let mut mesh = TriMesh::default();
-    for k in 0..CYLINDER_SEGMENTS {
-        let at = |i: usize| {
-            let a = i as f32 / CYLINDER_SEGMENTS as f32 * std::f32::consts::TAU;
-            Vec2::from_angle(a) * CYLINDER_RADIUS
-        };
-        let (p, q) = (at(k), at(k + 1));
-        let h = CYLINDER_HALF_HEIGHT;
-        mesh.append(
-            &flat_mesh(&[
-                Vec3::new(p.x, -h, p.y),
-                Vec3::new(q.x, -h, q.y),
-                Vec3::new(q.x, h, q.y),
-                Vec3::new(p.x, h, p.y),
-            ]),
-            Mat4::IDENTITY,
-        );
-    }
+    // The band only, and the rows the extended style fades out below it.
+    let (start, end) = (panorama.tan_start, panorama.tan_end);
+    let below = match style {
+        SkyStyle::Original => 0.0,
+        SkyStyle::Extended => PANORAMA_FADE_ROWS / LAST_PANORAMA_ROW * (end - start),
+    };
+    let mesh = band_cylinder(start - below - BAND_MARGIN, Top::Open(end + BAND_MARGIN));
     let mut model = GpuModel::upload(rl, thread, &mesh, Mat4::IDENTITY)?;
     model.set_material(&texture, &shader);
     Ok(Pass {
@@ -466,6 +447,79 @@ fn upload_panorama(
         shader,
         _texture: texture,
     })
+}
+
+/// The upper end of a [`band_cylinder`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Top {
+    /// At this elevation tangent.
+    Open(f32),
+    /// At 45°, to meet [`top_cap`].
+    Closed,
+}
+
+/// A cylinder of flat facets around the eye, covering every direction from elevation tangent
+/// `low` up to its top. A facet's middle lies nearer the axis than its edges, so its elevation
+/// there is steeper: the ends are placed so that the whole facet covers the band.
+///
+/// ```text
+///   edge ─── middle ─── edge     a rim at height y: tangent y/r at the edges, y/(r·cos) in
+///      r    r·cos(π/n)    r      the middle; the lower rim takes the larger, the upper the smaller
+/// ```
+fn band_cylinder(low: f32, top: Top) -> TriMesh {
+    let inner = (std::f32::consts::PI / CYLINDER_SEGMENTS as f32).cos();
+    let r = CYLINDER_RADIUS;
+    let bottom = if low > 0.0 { low * r * inner } else { low * r };
+    let top = match top {
+        Top::Open(high) if high > 0.0 => high * r,
+        Top::Open(high) => high * r * inner,
+        Top::Closed => r,
+    };
+    let mut mesh = TriMesh::default();
+    for k in 0..CYLINDER_SEGMENTS {
+        let (p, q) = (rim_point(k), rim_point(k + 1));
+        mesh.append(
+            &flat_mesh(&[
+                Vec3::new(p.x, bottom, p.y),
+                Vec3::new(q.x, bottom, q.y),
+                Vec3::new(q.x, top, q.y),
+                Vec3::new(p.x, top, p.y),
+            ]),
+            Mat4::IDENTITY,
+        );
+    }
+    mesh
+}
+
+/// The lid of a closed [`band_cylinder`]: a fan over its upper rim.
+fn top_cap() -> TriMesh {
+    let r = CYLINDER_RADIUS;
+    let mut positions = vec![Vec3::new(0.0, r, 0.0)];
+    positions.extend((0..CYLINDER_SEGMENTS).map(|k| {
+        let p = rim_point(k);
+        Vec3::new(p.x, r, p.y)
+    }));
+    let n = CYLINDER_SEGMENTS as u32;
+    let indices = (0..n).flat_map(|k| [0, 1 + k, 1 + (k + 1) % n]).collect();
+    let count = positions.len();
+    TriMesh {
+        positions,
+        normals: vec![Vec3::Y; count],
+        uvs: vec![Vec2::ZERO; count],
+        colors: vec![[255; 4]; count],
+        indices,
+    }
+}
+
+/// Corner `k` of the cylinders' rims, in the horizontal plane.
+fn rim_point(k: usize) -> Vec2 {
+    let a = k as f32 / CYLINDER_SEGMENTS as f32 * std::f32::consts::TAU;
+    Vec2::from_angle(a) * CYLINDER_RADIUS
+}
+
+/// The elevation tangent of a unit-direction height.
+fn tan_of_sin(sin: f32) -> f32 {
+    sin / (1.0 - sin * sin).sqrt()
 }
 
 /// A quad as two triangles; the shaders compute everything from the position.
@@ -513,4 +567,61 @@ pub fn draw_flare(d: &mut impl RaylibDraw, triangles: &[FlareTriangle]) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Elevation tangents along a mesh's rims at `y`, facet edge to facet edge.
+    fn rim_tangents(mesh: &TriMesh, y: f32) -> Vec<f32> {
+        let rim: Vec<Vec3> = mesh
+            .positions
+            .iter()
+            .copied()
+            .filter(|p| (p.y - y).abs() < 1e-6)
+            .collect();
+        rim.chunks(2)
+            .flat_map(|edge| {
+                (0..=10).map(move |k| {
+                    let p = edge[0].lerp(edge[1], k as f32 / 10.0);
+                    p.y / Vec2::new(p.x, p.z).length()
+                })
+            })
+            .collect()
+    }
+
+    fn heights(mesh: &TriMesh) -> (f32, f32) {
+        let ys = mesh.positions.iter().map(|p| p.y);
+        (
+            ys.clone().fold(f32::MAX, f32::min),
+            ys.fold(f32::MIN, f32::max),
+        )
+    }
+
+    /// Every facet reaches the band's edges, in its middle too, above and below the horizon.
+    #[test]
+    fn cylinders_cover_their_band() {
+        for (low, high) in [(-0.3, 0.25), (0.15, 0.45), (-0.2, -0.05)] {
+            let mesh = band_cylinder(low, Top::Open(high));
+            let (bottom, top) = heights(&mesh);
+            assert!(rim_tangents(&mesh, bottom).iter().all(|&t| t <= low + 1e-6));
+            assert!(rim_tangents(&mesh, top).iter().all(|&t| t >= high - 1e-6));
+        }
+    }
+
+    /// The lid meets the side at 45°.
+    #[test]
+    fn a_closed_cylinder_meets_its_cap() {
+        let (_, top) = heights(&band_cylinder(0.1, Top::Closed));
+        let (low, high) = heights(&top_cap());
+        assert!((low - top).abs() < 1e-6 && (high - top).abs() < 1e-6);
+        assert_eq!(top_cap().indices.len(), 3 * CYLINDER_SEGMENTS);
+    }
+
+    #[test]
+    fn heights_become_tangents() {
+        assert!((tan_of_sin(0.6) - 0.75).abs() < 1e-6);
+        assert!((tan_of_sin(-0.6) + 0.75).abs() < 1e-6);
+    }
 }

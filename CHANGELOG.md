@@ -26,6 +26,10 @@ Each release's section is its release notes on GitHub.
 * No false "wrong way" sign: on SKYRACE's lane under the upper road, and right after the lap
   line, e.g. on DOWNTOWN. The car's place on the track is followed as in the original.
 
+### Graphics
+
+* Faster sky on slow graphics: the sky and the background are drawn only where they can show.
+
 ## 1.4.0
 
 Plays from a POD disc image or GOG's installer: a setup wizard imports the game's data and music,
