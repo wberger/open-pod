@@ -48,7 +48,17 @@ pub(super) fn describe(screen: Screen) -> Vec<(&'static str, String)> {
         ("gpu", gpu),
         ("gl", driver),
         ("window", format!("{width}x{height} at {refresh} Hz")),
+        ("msaa", msaa(gl::samples())),
     ]
+}
+
+/// The window's MSAA: "4x", "off" or unknown.
+fn msaa(samples: Option<i32>) -> String {
+    match samples {
+        Some(0 | 1) => "off".to_owned(),
+        Some(samples) => format!("{samples}x"),
+        None => UNKNOWN.to_owned(),
+    }
 }
 
 fn or_unknown(text: Option<String>) -> String {
@@ -193,6 +203,13 @@ mod tests {
         let ten = "Microsoft Windows [Version 10.0.19045.5737]";
         assert_eq!(windows_name(ten), "Windows 10, build 19045.5737");
         assert_eq!(windows_name("something else"), "something else");
+    }
+
+    #[test]
+    fn msaa_is_named_by_its_samples() {
+        assert_eq!(msaa(Some(4)), "4x");
+        assert_eq!(msaa(Some(0)), "off");
+        assert_eq!(msaa(None), UNKNOWN);
     }
 
     #[test]

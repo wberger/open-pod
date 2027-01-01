@@ -19,12 +19,14 @@ const QUERIES: usize = 8;
 
 const GL_RENDERER: c_uint = 0x1F01;
 const GL_VERSION: c_uint = 0x1F02;
+const GL_SAMPLES: c_uint = 0x80A9;
 const GL_TIME_ELAPSED: c_uint = 0x88BF;
 const GL_QUERY_RESULT: c_uint = 0x8866;
 const GL_QUERY_RESULT_AVAILABLE: c_uint = 0x8867;
 
 type Proc = unsafe extern "C" fn();
 type GetString = unsafe extern "system" fn(c_uint) -> *const c_char;
+type GetInteger = unsafe extern "system" fn(c_uint, *mut c_int);
 type GenQueries = unsafe extern "system" fn(c_int, *mut c_uint);
 type BeginQuery = unsafe extern "system" fn(c_uint, c_uint);
 type EndQuery = unsafe extern "system" fn(c_uint);
@@ -59,6 +61,15 @@ fn string(name: c_uint) -> String {
         || "unknown".to_owned(),
         |text| text.to_string_lossy().into_owned(),
     )
+}
+
+/// The bound framebuffer's samples per pixel, as the driver gave them: 0 without MSAA.
+pub(super) fn samples() -> Option<c_int> {
+    let get = function!(c"glGetIntegerv", GetInteger)?;
+    let mut samples = 0;
+    // SAFETY: `GL_SAMPLES` is a single integer.
+    unsafe { get(GL_SAMPLES, &raw mut samples) };
+    Some(samples)
 }
 
 /// Whether to wait for the results still on their way.

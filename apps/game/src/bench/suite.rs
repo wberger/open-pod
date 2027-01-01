@@ -46,18 +46,28 @@ enum Window {
     Monitor,
 }
 
-impl Window {
-    /// The settings file: no V-Sync, no frame limit.
-    fn settings(self) -> String {
-        let window = match self {
-            Self::Fixed => "windowed",
-            Self::Monitor => "borderless",
-        };
-        format!(
-            "[graphics]\nwindow = \"{window}\"\nresolution = \"1280x720\"\nvsync = \"off\"\n\
-             frame_rate = 0\nstyle = \"optimized\"\n"
-        )
-    }
+/// The window's antialiasing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Antialiasing {
+    /// The game's default.
+    Msaa4,
+    Off,
+}
+
+/// The settings file: no V-Sync, no frame limit.
+fn settings(window: Window, antialiasing: Antialiasing) -> String {
+    let window = match window {
+        Window::Fixed => "windowed",
+        Window::Monitor => "borderless",
+    };
+    let antialiasing = match antialiasing {
+        Antialiasing::Msaa4 => "msaa4",
+        Antialiasing::Off => "off",
+    };
+    format!(
+        "[graphics]\nwindow = \"{window}\"\nresolution = \"1280x720\"\nvsync = \"off\"\n\
+         frame_rate = 0\nstyle = \"optimized\"\nantialiasing = \"{antialiasing}\"\n"
+    )
 }
 
 /// How often a case runs.
@@ -68,10 +78,11 @@ enum Rounds {
     First,
 }
 
-/// A benchmark: its name, window, arguments and rounds.
+/// A benchmark: its name, window, antialiasing, arguments and rounds.
 struct Case {
     name: &'static str,
     window: Window,
+    antialiasing: Antialiasing,
     arguments: Vec<&'static str>,
     rounds: Rounds,
 }
@@ -100,6 +111,7 @@ fn race_of(
     Case {
         name,
         window,
+        antialiasing: Antialiasing::Msaa4,
         arguments,
         rounds: Rounds::All,
     }
@@ -122,12 +134,21 @@ fn menu(name: &'static str, window: Window, scene: &'static str) -> Case {
     Case {
         name,
         window,
+        antialiasing: Antialiasing::Msaa4,
         arguments: vec!["--bench-menu", scene],
         rounds: Rounds::All,
     }
 }
 
-/// Every case; the heaviest again at the monitor's size.
+/// `case` without MSAA.
+fn no_msaa(case: Case) -> Case {
+    Case {
+        antialiasing: Antialiasing::Off,
+        ..case
+    }
+}
+
+/// Every case; the heaviest again at the monitor's size, and without MSAA.
 fn cases() -> Vec<Case> {
     use Window::{Fixed, Monitor};
     vec![
@@ -154,6 +175,9 @@ fn cases() -> Vec<Case> {
         race("veitland-1-full", Monitor, "VEITLAND", "1"),
         menu("main-border-full", Monitor, "main-border"),
         menu("graphics-full", Monitor, "graphics"),
+        no_msaa(race("beltane-1-no-msaa", Fixed, "BELTANE", "1")),
+        no_msaa(race("beltane-2-full-no-msaa", Monitor, "BELTANE", "2")),
+        no_msaa(race("veitland-1-full-no-msaa", Monitor, "VEITLAND", "1")),
         lap(),
     ]
 }
@@ -246,7 +270,7 @@ fn run_case(case: &Case, folders: &Folders<'_>) -> Result<String> {
     fs::create_dir_all(&folders.saves)?;
     fs::write(
         folders.saves.join(open_pod_data::SETTINGS_FILE),
-        case.window.settings(),
+        settings(case.window, case.antialiasing),
     )?;
     if folders.report.exists() {
         fs::remove_file(&folders.report)?;
